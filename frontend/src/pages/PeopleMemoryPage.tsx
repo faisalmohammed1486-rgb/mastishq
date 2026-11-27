@@ -1,0 +1,598 @@
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import {
+  Camera,
+  CheckCircle2,
+  HelpCircle,
+  ShieldAlert,
+  ShieldCheck,
+  Trash2,
+  Upload,
+  UserPlus,
+  Users,
+} from "lucide-react";
+import { AuthorizedImage } from "../components/AuthorizedImage";
+import { useAuth } from "../context/AuthContext";
+import {
+  createFamilyMember,
+  listPatientConsents,
+  updatePatientConsent,
+} from "../services/patients";
+import {
+  deletePersonBiometrics,
+  enrollPersonPhotos,
+  listPeople,
+  recognizeCameraFrame,
+  updatePersonEnrollmentConsent,
+  verifyPerson,
+} from "../services/people";
+import type { ConsentRecord, PersonProfile, RecognitionResponse } from "../types/api";
+
+export function PeopleMemoryPage() {
+  const { user, activePatient } = useAuth();
+  const [people, setPeople] = useState<PersonProfile[]>([]);
+  const [faceConsent, setFaceConsent] = useState<ConsentRecord | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Add family member form
+  const [fullName, setFullName] = useState("");
+  const [relationship, setRelationship] = useState("");
+  const [bio, setBio] = useState("");
+  const [creating, setCreating] = useState(false);
+
+  // Enrollment upload
+  const [enrollingId, setEnrollingId] = useState<string | null>(null);
+
+  // Camera & recognition state
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const [cameraActive, setCameraActive] = useState(false);
+  const [recognizing, setRecognizing] = useState(false);
+  const [recognitionResult, setRecognitionResult] = useState<RecognitionResponse | null>(null);
+
+  const isCaregiverOrAdmin = user?.role === "caregiver" || user?.role === "administrator";
+
+  const loadDirectory = useCallback(async () => {
+    if (!activePatient) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const [dir, consents] = await Promise.all([
+        listPeople(activePatient.id),
+        listPatientConsents(activePatient.id),
+      ]);
+      setPeople(dir);
+      setFaceConsent(consents.find((c) => c.scope === "face_recognition") ?? null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to load People Memory.");
+    } finally {
+      setLoading(false);
+    }
+  }, [activePatient]);
+
+  useEffect(() => {
+    void loadDirectory();
+  }, [loadDirectory]);
+
+  useEffect(() => {
+    return () => {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((track) => track.stop());
+      }
+    };
+  }, []);
+
+  if (!activePatient) {
+    return (
+      <div className="rounded-3xl border border-navy-700/80 bg-navy-850/90 p-8 text-center text-slate-300">
+        Select or create a patient profile to open People Memory.
+      </div>
+    );
+  }
+
+  const faceConsentGranted = faceConsent?.status === "granted";
+
+  const handleTogglePatientConsent = async () => {
+    setError(null);
+    try {
+      const nextStatus = faceConsentGranted ? "revoked" : "granted";
+      await updatePatientConsent(activePatient.id, "face_recognition", nextStatus);
+      setRecognitionResult(null);
+      await loadDirectory();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to update face recognition consent.");
+    }
+  };
+
+  const handleAddPerson = async (event: FormEvent) => {
+    event.preventDefault();
+    setCreating(true);
+    setError(null);
+    try {
+      await createFamilyMember(activePatient.id, {
+        full_name: fullName.trim(),
+        relationship_to_patient: relationship.trim(),
+        bio: bio.trim() || undefined,
+      });
+      setFullName("");
+      setRelationship("");
+      setBio("");
+      await loadDirectory();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to add family member.");
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const handleTogglePersonConsent = async (person: PersonProfile) => {
+    setError(null);
+    try {
+      const next = person.enrollment_consent_status === "granted" ? "revoked" : "granted";
+      await updatePersonEnrollmentConsent(activePatient.id, person.id, next);
+      await loadDirectory();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to update enrollment consent.");
+    }
+  };
+
+  const handleVerifyPerson = async (personId: string) => {
+    setError(null);
+    try {
+      await verifyPerson(activePatient.id, personId, "verified");
+      await loadDirectory();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to verify person.");
+    }
+  };
+
+  const handleEnrollFiles = async (personId: string, event: ChangeEvent<HTMLInputElement>) => {
+    const fileList = event.target.files;
+    if (!fileList || fileList.length === 0) return;
+    setEnrollingId(personId);
+    setError(null);
+    try {
+      await enrollPersonPhotos(activePatient.id, personId, Array.from(fileList));
+      await loadDirectory();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Enrollment upload failed.");
+    } finally {
+      setEnrollingId(null);
+      event.target.value = "";
+    }
+  };
+
+  const handleDeleteBiometrics = async (personId: string) => {
+    setError(null);
+    try {
+      await deletePersonBiometrics(activePatient.id, personId);
+      await loadDirectory();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete biometric data.");
+    }
+  };
+
+  const startCamera = async () => {
+    setError(null);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
+      });
+      streamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+      }
+      setCameraActive(true);
+    } catch {
+      setError("Camera unavailable or permission denied. You can still upload a photo to test.");
+    }
+  };
+
+  const stopCamera = () => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+    setCameraActive(false);
+  };
+
+  const captureAndRecognize = async () => {
+    if (!videoRef.current) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = videoRef.current.videoWidth || 640;
+    canvas.height = videoRef.current.videoHeight || 480;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
+
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, "image/jpeg", 0.9),
+    );
+    if (!blob) return;
+    await runRecognition(blob, "camera_snapshot.jpg");
+  };
+
+  const handleUploadFrame = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    await runRecognition(file, file.name);
+    event.target.value = "";
+  };
+
+  const runRecognition = async (blob: Blob, filename: string) => {
+    setRecognizing(true);
+    setError(null);
+    try {
+      const result = await recognizeCameraFrame(activePatient.id, blob, filename);
+      setRecognitionResult(result);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Recognition request failed.");
+    } finally {
+      setRecognizing(false);
+    }
+  };
+
+  return (
+    <div className="space-y-8">
+      {/* Patient-Level Biometric Consent Header */}
+      <section className="rounded-3xl border border-navy-700/80 bg-navy-850/90 p-6 shadow-xl sm:p-8">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-violet-500/20 text-violet-300 ring-1 ring-violet-400/35">
+              <ShieldCheck className="h-6 w-6" aria-hidden="true" />
+            </div>
+            <div>
+              <h2 className="text-2xl font-bold text-white">
+                People Memory & Consent — {activePatient.display_name}
+              </h2>
+              <p className="mt-1 text-sm text-slate-300">
+                Opt-in face recognition helps introduce enrolled family members. Revoking consent
+                immediately deletes all stored face embeddings.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void handleTogglePatientConsent()}
+            className={`min-h-12 rounded-xl px-5 text-sm font-semibold transition ${
+              faceConsentGranted
+                ? "border border-emerald-400/40 bg-emerald-500/20 text-emerald-100 hover:bg-rose-500/25 hover:text-rose-100"
+                : "bg-violet-500 text-white hover:bg-violet-400"
+            }`}
+          >
+            {faceConsentGranted
+              ? "Face Recognition Enabled (Click to Revoke)"
+              : "Enable Face Recognition Consent"}
+          </button>
+        </div>
+      </section>
+
+      {error && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-rose-400/40 bg-rose-500/15 px-5 py-4 text-sm text-rose-100"
+        >
+          {error}
+        </div>
+      )}
+
+      {/* Camera & Recognition Panel */}
+      <section className="grid gap-6 lg:grid-cols-2">
+        <div className="space-y-4 rounded-3xl border border-navy-700/80 bg-navy-850/90 p-6 shadow-xl">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <Camera className="h-5 w-5 text-violet-300" aria-hidden="true" />
+              <h3 className="text-lg font-semibold text-white">Camera Recognition</h3>
+            </div>
+            <span className="text-xs text-slate-400">Frames processed in memory only</span>
+          </div>
+
+          <div className="overflow-hidden rounded-2xl border border-navy-700 bg-navy-950">
+            <video
+              ref={videoRef}
+              autoPlay
+              playsInline
+              muted
+              className={`aspect-video w-full object-cover ${cameraActive ? "block" : "hidden"}`}
+            />
+            {!cameraActive && (
+              <div className="flex aspect-video flex-col items-center justify-center gap-2 p-6 text-center text-sm text-slate-400">
+                <Camera className="h-8 w-8 text-violet-300/60" aria-hidden="true" />
+                <span>Start camera or upload a snapshot to recognize an enrolled person.</span>
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap gap-3">
+            {!cameraActive ? (
+              <button
+                type="button"
+                disabled={!faceConsentGranted}
+                onClick={() => void startCamera()}
+                className="min-h-11 rounded-xl bg-violet-500 px-4 text-sm font-semibold text-white hover:bg-violet-400 disabled:opacity-50"
+              >
+                Start Camera
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={recognizing || !faceConsentGranted}
+                  onClick={() => void captureAndRecognize()}
+                  className="min-h-11 rounded-xl bg-violet-500 px-4 text-sm font-semibold text-white hover:bg-violet-400 disabled:opacity-50"
+                >
+                  {recognizing ? "Checking..." : "Identify Person"}
+                </button>
+                <button
+                  type="button"
+                  onClick={stopCamera}
+                  className="min-h-11 rounded-xl border border-navy-700 bg-navy-900 px-4 text-sm font-medium text-slate-200"
+                >
+                  Stop Camera
+                </button>
+              </>
+            )}
+
+            <label
+              className={`inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-violet-400/40 bg-violet-500/15 px-4 text-sm font-semibold text-violet-100 hover:bg-violet-500/25 ${
+                !faceConsentGranted ? "pointer-events-none opacity-50" : ""
+              }`}
+            >
+              <Upload className="h-4 w-4" aria-hidden="true" />
+              <span>Check Photo File</span>
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                disabled={!faceConsentGranted || recognizing}
+                onChange={(e) => void handleUploadFrame(e)}
+                className="hidden"
+              />
+            </label>
+          </div>
+        </div>
+
+        {/* Recognition Status & Result Card */}
+        <div className="flex flex-col justify-between rounded-3xl border border-navy-700/80 bg-navy-850/90 p-6 shadow-xl">
+          <div className="space-y-4">
+            <h3 className="text-lg font-semibold text-white">Recognition Status</h3>
+
+            {!faceConsentGranted ? (
+              <div className="rounded-2xl border border-amber-400/35 bg-amber-500/10 p-5 text-sm text-amber-100">
+                Face recognition is currently paused until consent is granted above.
+              </div>
+            ) : !recognitionResult ? (
+              <div className="rounded-2xl border border-navy-700 bg-navy-900/70 p-6 text-sm text-slate-300">
+                Ready. Capture a camera snapshot or upload a photo to check against verified
+                enrolled family members.
+              </div>
+            ) : recognitionResult.status === "recognized" && recognitionResult.person ? (
+              <div className="space-y-4 rounded-2xl border border-emerald-400/40 bg-emerald-500/10 p-5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-200">
+                    <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
+                    Recognized Family Member
+                  </span>
+                  {recognitionResult.confidence !== null && (
+                    <span className="text-xs text-slate-300">
+                      Similarity: {recognitionResult.confidence.toFixed(2)} (threshold{" "}
+                      {recognitionResult.threshold_used})
+                    </span>
+                  )}
+                </div>
+
+                <p className="text-xl font-semibold text-white">
+                  {recognitionResult.introduction}
+                </p>
+
+                {recognitionResult.relevant_memories.length > 0 && (
+                  <div className="space-y-2 border-t border-emerald-400/20 pt-3">
+                    <p className="text-xs font-semibold tracking-wide text-emerald-200 uppercase">
+                      Shared Verified Memories
+                    </p>
+                    {recognitionResult.relevant_memories.map((mem) => (
+                      <div
+                        key={mem.id}
+                        className="rounded-xl border border-navy-700 bg-navy-900/90 p-3"
+                      >
+                        <p className="text-sm font-semibold text-white">{mem.title}</p>
+                        <p className="text-xs text-slate-300">{mem.description}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <p className="flex items-start gap-2 text-xs text-slate-300">
+                  <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-violet-300" aria-hidden="true" />
+                  <span>{recognitionResult.safety_notice}</span>
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3 rounded-2xl border border-navy-700 bg-navy-900/90 p-5">
+                <div className="flex items-center gap-2 text-violet-200">
+                  <HelpCircle className="h-5 w-5" aria-hidden="true" />
+                  <span className="text-sm font-semibold capitalize">
+                    Result: {recognitionResult.status.replace("_", " ")}
+                  </span>
+                </div>
+                <p className="text-base text-white">{recognitionResult.introduction}</p>
+                {recognitionResult.quality.issues.length > 0 && (
+                  <p className="text-xs text-slate-300">
+                    Quality notes: {recognitionResult.quality.issues.join(", ")}
+                  </p>
+                )}
+                <p className="text-xs text-slate-400">{recognitionResult.safety_notice}</p>
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* Family Member Directory & Multi-Photo Enrollment */}
+      <section className="space-y-6 rounded-3xl border border-navy-700/80 bg-navy-850/90 p-6 shadow-xl sm:p-8">
+        <div className="flex items-center gap-3">
+          <Users className="h-6 w-6 text-violet-300" aria-hidden="true" />
+          <div>
+            <h3 className="text-xl font-bold text-white">Family Member Directory & Enrollment</h3>
+            <p className="text-xs text-slate-300">
+              Enroll individuals with explicit consent and multiple clear photographs.
+            </p>
+          </div>
+        </div>
+
+        {isCaregiverOrAdmin && (
+          <form
+            onSubmit={(e) => void handleAddPerson(e)}
+            className="grid gap-4 rounded-2xl border border-navy-700 bg-navy-900/80 p-5 sm:grid-cols-3"
+          >
+            <input
+              type="text"
+              required
+              value={fullName}
+              onChange={(e) => setFullName(e.target.value)}
+              placeholder="Full name (e.g. Rahul Rao)"
+              className="min-h-11 rounded-xl border border-navy-700 bg-navy-950 px-4 text-sm text-white"
+            />
+            <input
+              type="text"
+              required
+              value={relationship}
+              onChange={(e) => setRelationship(e.target.value)}
+              placeholder="Relationship (e.g. Son)"
+              className="min-h-11 rounded-xl border border-navy-700 bg-navy-950 px-4 text-sm text-white"
+            />
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={bio}
+                onChange={(e) => setBio(e.target.value)}
+                placeholder="Short note (optional)"
+                className="min-h-11 flex-1 rounded-xl border border-navy-700 bg-navy-950 px-4 text-sm text-white"
+              />
+              <button
+                type="submit"
+                disabled={creating}
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-violet-500 px-4 text-sm font-semibold text-white hover:bg-violet-400"
+              >
+                <UserPlus className="h-4 w-4" aria-hidden="true" />
+                Add
+              </button>
+            </div>
+          </form>
+        )}
+
+        {loading ? (
+          <p className="text-sm text-slate-300">Loading directory...</p>
+        ) : people.length === 0 ? (
+          <p className="text-sm text-slate-400">No family members added yet.</p>
+        ) : (
+          <div className="grid gap-5 md:grid-cols-2">
+            {people.map((person) => (
+              <article
+                key={person.id}
+                className="flex flex-col justify-between gap-4 rounded-2xl border border-navy-700 bg-navy-900/90 p-5"
+              >
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <h4 className="text-lg font-semibold text-white">{person.full_name}</h4>
+                      <p className="text-sm text-violet-200">{person.relationship_to_patient}</p>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 text-xs">
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 font-medium capitalize ${
+                          person.verification_status === "verified"
+                            ? "bg-emerald-500/20 text-emerald-200"
+                            : "bg-amber-500/20 text-amber-200"
+                        }`}
+                      >
+                        {person.verification_status}
+                      </span>
+                      <span className="rounded-full bg-navy-800 px-2.5 py-0.5 text-slate-200">
+                        Consent: {person.enrollment_consent_status}
+                      </span>
+                      <span className="rounded-full bg-navy-800 px-2.5 py-0.5 text-violet-200">
+                        {person.embedding_count} embeddings
+                      </span>
+                    </div>
+                  </div>
+
+                  {person.bio && <p className="text-xs text-slate-300">{person.bio}</p>}
+
+                  {person.enrollment_photos.length > 0 && (
+                    <div className="grid grid-cols-3 gap-2">
+                      {person.enrollment_photos.map((photo) => (
+                        <AuthorizedImage
+                          key={photo.id}
+                          patientId={person.patient_id}
+                          memoryId={null}
+                          imageId={photo.id}
+                          directApiPath={`/api/v1/patients/${person.patient_id}/people/${person.id}/photos/${photo.id}`}
+                          alt={person.full_name}
+                          className="h-24 w-full rounded-xl object-cover"
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {isCaregiverOrAdmin && (
+                  <div className="flex flex-wrap items-center gap-2 border-t border-navy-700/70 pt-3">
+                    <button
+                      type="button"
+                      onClick={() => void handleTogglePersonConsent(person)}
+                      className="min-h-10 rounded-xl border border-navy-700 bg-navy-950 px-3 text-xs font-semibold text-slate-200 hover:border-violet-400"
+                    >
+                      {person.enrollment_consent_status === "granted"
+                        ? "Revoke Consent"
+                        : "Grant Consent"}
+                    </button>
+
+                    {person.verification_status !== "verified" && (
+                      <button
+                        type="button"
+                        onClick={() => void handleVerifyPerson(person.id)}
+                        className="min-h-10 rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3 text-xs font-semibold text-emerald-100"
+                      >
+                        Verify
+                      </button>
+                    )}
+
+                    <label
+                      className={`inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-xl bg-violet-500/20 px-3 text-xs font-semibold text-violet-100 hover:bg-violet-500/35 ${
+                        !faceConsentGranted || person.enrollment_consent_status !== "granted"
+                          ? "pointer-events-none opacity-50"
+                          : ""
+                      }`}
+                    >
+                      <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>
+                        {enrollingId === person.id ? "Enrolling..." : "Enroll Photos"}
+                      </span>
+                      <input
+                        type="file"
+                        multiple
+                        accept="image/jpeg,image/png,image/webp"
+                        onChange={(e) => void handleEnrollFiles(person.id, e)}
+                        className="hidden"
+                      />
+                    </label>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteBiometrics(person.id)}
+                      className="ml-auto inline-flex min-h-10 items-center gap-1 rounded-xl border border-rose-400/30 bg-rose-500/10 px-3 text-xs font-medium text-rose-200 hover:bg-rose-500/20"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      Delete Biometrics
+                    </button>
+                  </div>
+                )}
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
