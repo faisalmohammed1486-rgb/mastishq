@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -16,10 +16,22 @@ class FeatureAvailabilityResponse(BaseModel):
     feature_availability: dict[str, bool]
 
 
+FeatureNameLiteral = Literal[
+    "memory_lane",
+    "face_recognition",
+    "environmental_awareness",
+    "daily_companion",
+    "memory_conversation",
+    "caregiver_contribution",
+    "familiar_voice",
+    "memory_narration",
+]
+
+
 class WorkflowInvokeRequest(BaseModel):
     """Request body for authorizing a feature invocation."""
 
-    feature: str = Field(
+    feature: FeatureNameLiteral = Field(
         ...,
         description=(
             "Feature identifier. One of: memory_lane, face_recognition, "

@@ -349,8 +349,7 @@ class PeopleMemoryService:
         storage_keys = [p.storage_key for p in person.enrollment_photos]
 
         self._purge_person_embeddings(person)
-        for photo in list(person.enrollment_photos):
-            self._db.delete(photo)
+        person.enrollment_photos.clear()
 
         person.enrollment_consent_status = ConsentStatus.REVOKED.value
         self._db.add(person)
@@ -363,6 +362,7 @@ class PeopleMemoryService:
             commit=False,
         )
         self._db.commit()
+        self._db.expire_all()
 
         for key in storage_keys:
             self._storage.delete_object(key)

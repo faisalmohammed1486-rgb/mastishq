@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "esbuild tests/frontend.test.tsx --bundle --platform=node --format=cjs --outfile=.tmp-test.cjs && node --test .tmp-test.cjs; rc=$?; rm -f .tmp-test.cjs; exit $rc"
   },
   "dependencies": {
     "lucide-react": "^0.469.0",

@@ -36,9 +36,19 @@ def _make_jpeg_bytes(
     img = np.full((height, width, 3), brightness, dtype=np.uint8)
     if not blur:
         # Draw textured facial-region edges so Laplacian sharpness passes realistic thresholds
+        line1_color = (
+            (max(0, brightness - 12), max(0, brightness - 12), min(255, brightness + 18))
+            if brightness < 45
+            else (max(0, brightness - 70), 80, 200)
+        )
+        line2_color = (
+            (min(255, brightness + 18), min(255, brightness + 12), max(0, brightness - 10))
+            if brightness < 45
+            else (min(255, brightness + 70), 190, 90)
+        )
         for step in range(40, 260, 14):
-            cv2.line(img, (step, 40), (step, 260), (max(0, brightness - 70), 80, 200), 2)
-            cv2.line(img, (40, step), (260, step), (min(255, brightness + 70), 190, 90), 2)
+            cv2.line(img, (step, 40), (step, 260), line1_color, 2)
+            cv2.line(img, (40, step), (260, step), line2_color, 2)
     _, buf = cv2.imencode(".jpg", img)
     return buf.tobytes()
 

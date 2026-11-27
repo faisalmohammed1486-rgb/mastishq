@@ -148,13 +148,13 @@ def _seed_memory(
     )
     assert resp.status_code == 201
     mem_id = resp.json()["id"]
-    if verify:
-        ver = client.post(
-            f"/api/v1/patients/{patient_id}/memories/{mem_id}/verify",
-            headers=headers,
-            json={"verification_status": "verified", "consent_status": "granted"},
-        )
-        assert ver.status_code == 200
+    target_status = "verified" if verify else "pending"
+    ver = client.post(
+        f"/api/v1/patients/{patient_id}/memories/{mem_id}/verify",
+        headers=headers,
+        json={"verification_status": target_status},
+    )
+    assert ver.status_code == 200
     return mem_id
 
 

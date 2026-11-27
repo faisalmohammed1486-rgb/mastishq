@@ -52,14 +52,14 @@ def upgrade() -> None:
         "family_members",
         sa.Column("embedding_count", sa.Integer(), server_default="0", nullable=False),
     )
-    op.create_foreign_key(
-        op.f("fk_family_members_verified_by_user_id_users"),
-        "family_members",
-        "users",
-        ["verified_by_user_id"],
-        ["id"],
-        ondelete="SET NULL",
-    )
+    with op.batch_alter_table("family_members") as batch_op:
+        batch_op.create_foreign_key(
+            op.f("fk_family_members_verified_by_user_id_users"),
+            "users",
+            ["verified_by_user_id"],
+            ["id"],
+            ondelete="SET NULL",
+        )
     op.create_index(
         op.f("ix_family_members_enrollment_consent_status"),
         "family_members",
@@ -194,11 +194,11 @@ def downgrade() -> None:
     op.drop_table("family_member_photos")
     op.drop_index(op.f("ix_family_members_verification_status"), table_name="family_members")
     op.drop_index(op.f("ix_family_members_enrollment_consent_status"), table_name="family_members")
-    op.drop_constraint(
-        op.f("fk_family_members_verified_by_user_id_users"),
-        "family_members",
-        type_="foreignkey",
-    )
+    with op.batch_alter_table("family_members") as batch_op:
+        batch_op.drop_constraint(
+            op.f("fk_family_members_verified_by_user_id_users"),
+            type_="foreignkey",
+        )
     op.drop_column("family_members", "embedding_count")
     op.drop_column("family_members", "verified_at")
     op.drop_column("family_members", "verified_by_user_id")

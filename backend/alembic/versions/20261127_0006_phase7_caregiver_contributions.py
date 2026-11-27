@@ -114,22 +114,21 @@ def upgrade() -> None:
         ["workflow_stage"],
         unique=False,
     )
-    op.create_foreign_key(
-        op.f("fk_memories_submitted_by_user_id_users"),
-        "memories",
-        "users",
-        ["submitted_by_user_id"],
-        ["id"],
-        ondelete="SET NULL",
-    )
-    op.create_foreign_key(
-        op.f("fk_memories_reviewed_by_user_id_users"),
-        "memories",
-        "users",
-        ["reviewed_by_user_id"],
-        ["id"],
-        ondelete="SET NULL",
-    )
+    with op.batch_alter_table("memories") as batch_op:
+        batch_op.create_foreign_key(
+            op.f("fk_memories_submitted_by_user_id_users"),
+            "users",
+            ["submitted_by_user_id"],
+            ["id"],
+            ondelete="SET NULL",
+        )
+        batch_op.create_foreign_key(
+            op.f("fk_memories_reviewed_by_user_id_users"),
+            "users",
+            ["reviewed_by_user_id"],
+            ["id"],
+            ondelete="SET NULL",
+        )
 
     op.add_column("voice_recordings", sa.Column("memory_id", sa.Uuid(), nullable=True))
     op.add_column(
@@ -143,37 +142,36 @@ def upgrade() -> None:
         ["memory_id"],
         unique=False,
     )
-    op.create_foreign_key(
-        op.f("fk_voice_recordings_memory_id_memories"),
-        "voice_recordings",
-        "memories",
-        ["memory_id"],
-        ["id"],
-        ondelete="CASCADE",
-    )
+    with op.batch_alter_table("voice_recordings") as batch_op:
+        batch_op.create_foreign_key(
+            op.f("fk_voice_recordings_memory_id_memories"),
+            "memories",
+            ["memory_id"],
+            ["id"],
+            ondelete="CASCADE",
+        )
 
 
 def downgrade() -> None:
-    op.drop_constraint(
-        op.f("fk_voice_recordings_memory_id_memories"),
-        "voice_recordings",
-        type_="foreignkey",
-    )
+    with op.batch_alter_table("voice_recordings") as batch_op:
+        batch_op.drop_constraint(
+            op.f("fk_voice_recordings_memory_id_memories"),
+            type_="foreignkey",
+        )
     op.drop_index(op.f("ix_voice_recordings_memory_id"), table_name="voice_recordings")
     op.drop_column("voice_recordings", "file_size_bytes")
     op.drop_column("voice_recordings", "original_filename")
     op.drop_column("voice_recordings", "memory_id")
 
-    op.drop_constraint(
-        op.f("fk_memories_reviewed_by_user_id_users"),
-        "memories",
-        type_="foreignkey",
-    )
-    op.drop_constraint(
-        op.f("fk_memories_submitted_by_user_id_users"),
-        "memories",
-        type_="foreignkey",
-    )
+    with op.batch_alter_table("memories") as batch_op:
+        batch_op.drop_constraint(
+            op.f("fk_memories_reviewed_by_user_id_users"),
+            type_="foreignkey",
+        )
+        batch_op.drop_constraint(
+            op.f("fk_memories_submitted_by_user_id_users"),
+            type_="foreignkey",
+        )
     op.drop_index(op.f("ix_memories_workflow_stage"), table_name="memories")
     op.drop_column("memories", "rejection_reason")
     op.drop_column("memories", "review_notes")

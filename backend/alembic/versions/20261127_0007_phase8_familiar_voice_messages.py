@@ -1,7 +1,7 @@
 """Phase 08 — Familiar Voice Messages management columns on voice_recordings.
 
 Revision ID: 20261127_0007
-Revises: 20261127_0006_phase7_caregiver_contributions
+Revises: 20261127_0006
 Create Date: 2026-11-27
 """
 
@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "20261127_0007"
-down_revision = "20261127_0006_phase7_caregiver_contributions"
+down_revision = "20261127_0006"
 branch_labels = None
 depends_on = None
 

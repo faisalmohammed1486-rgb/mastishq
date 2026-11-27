@@ -270,9 +270,14 @@ class AIOrchestrator:
     def build_unified_status(self, patient_id: UUID, user: User) -> dict[str, Any]:
         """Return a lightweight status dictionary for the patient home dashboard.
 
-        Collects consent grants, feature availability, and pending caregiver
-        actions in one round-trip for the unified frontend dashboard.
+        Enforces patient-level authorization before inspecting consent grants
+        and feature availability for the unified frontend dashboard.
         """
+        self._authz.resolve_patient_access(
+            user=user,
+            patient_id=patient_id,
+            requirement="view",
+        )
         consents: dict[str, bool] = {}
         for scope in ConsentScope:
             consents[scope.value] = self._authz.is_consent_granted(patient_id, scope)

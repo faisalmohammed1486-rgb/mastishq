@@ -2,6 +2,41 @@ import { env } from "../config/env";
 import type { TokenPair } from "../types/api";
 
 const STORAGE_KEY = "masthishq_tokens";
+const DEFAULT_TIMEOUT_MS = 15000;
+
+async function fetchWithTimeout(
+  input: string,
+  init: RequestInit,
+  timeoutMs: number = DEFAULT_TIMEOUT_MS,
+): Promise<Response> {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    throw new Error("You appear to be offline. Please check your connection and try again.");
+  }
+  const controller = new AbortController();
+  const externalSignal = init.signal;
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
+      throw new Error("Request timed out. Please try again.");
+    }
+    throw new Error("Unable to reach the Masthishq server. Please check your connection.");
+  } finally {
+    clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener("abort", onExternalAbort);
+    }
+  }
+}
 
 export function loadStoredTokens(): TokenPair | null {
   try {
@@ -41,9 +76,9 @@ async function parseErrorMessage(response: Response): Promise<string> {
 
 export async function apiFetch<T>(
   path: string,
-  options: RequestInit & { auth?: boolean } = {},
+  options: RequestInit & { auth?: boolean; timeoutMs?: number } = {},
 ): Promise<T> {
-  const { auth = true, headers: customHeaders, ...rest } = options;
+  const { auth = true, timeoutMs = DEFAULT_TIMEOUT_MS, headers: customHeaders, ...rest } = options;
   const tokens = loadStoredTokens();
 
   const buildHeaders = (accessToken?: string): Headers => {
@@ -60,24 +95,36 @@ export async function apiFetch<T>(
     return headers;
   };
 
-  let response = await fetch(`${env.apiBaseUrl}/api/v1${path}`, {
-    ...rest,
-    headers: buildHeaders(tokens?.access_token),
-  });
+  let response = await fetchWithTimeout(
+    `${env.apiBaseUrl}/api/v1${path}`,
+    {
+      ...rest,
+      headers: buildHeaders(tokens?.access_token),
+    },
+    timeoutMs,
+  );
 
   if (response.status === 401 && auth && tokens?.refresh_token) {
-    const refreshResp = await fetch(`${env.apiBaseUrl}/api/v1/auth/refresh`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ refresh_token: tokens.refresh_token }),
-    });
+    const refreshResp = await fetchWithTimeout(
+      `${env.apiBaseUrl}/api/v1/auth/refresh`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ refresh_token: tokens.refresh_token }),
+      },
+      timeoutMs,
+    );
     if (refreshResp.ok) {
       const nextTokens = (await refreshResp.json()) as TokenPair;
       saveStoredTokens(nextTokens);
-      response = await fetch(`${env.apiBaseUrl}/api/v1${path}`, {
-        ...rest,
-        headers: buildHeaders(nextTokens.access_token),
-      });
+      response = await fetchWithTimeout(
+        `${env.apiBaseUrl}/api/v1${path}`,
+        {
+          ...rest,
+          headers: buildHeaders(nextTokens.access_token),
+        },
+        timeoutMs,
+      );
     } else {
       saveStoredTokens(null);
     }

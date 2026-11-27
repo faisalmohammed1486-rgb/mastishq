@@ -126,7 +126,7 @@ def setup(tmp_path: Path):
     """Bootstrap a full test environment with two caregivers and one patient."""
     settings = _make_settings(tmp_path)
     app = create_app(settings=settings)
-    init_database(settings)
+    init_database(app.state.db_engine, app.state.session_factory)
 
     with TestClient(app) as client:
         # Primary caregiver who owns the patient
@@ -272,8 +272,8 @@ class TestInvitations:
         )
         inv_id = inv_r.json()["id"]
 
-        revoke_r = c.delete(
-            f"/api/v1/patients/{setup['patient_id']}/invitations/{inv_id}",
+        revoke_r = c.post(
+            f"/api/v1/patients/{setup['patient_id']}/invitations/{inv_id}/revoke",
             headers=setup["primary"],
         )
         assert revoke_r.status_code in (200, 204), revoke_r.text
@@ -352,7 +352,7 @@ class TestContributionWorkflow:
             json={
                 "title": "Birthday in Mysore",
                 "description": "We celebrated her 70th birthday at the Mysore Palace.",
-                "category_slug": "celebration",
+                "category_slug": "family",
                 "related_people_names": ["Rahul", "Priya"],
                 "event_year": 2015,
                 "date_precision": "approximate",
@@ -400,10 +400,11 @@ class TestContributionWorkflow:
             json={
                 "title": "Secret Garden Visit",
                 "description": "A unique phrase: xylophone-zebra-quasar-obelisk.",
-                "category_slug": "outing",
+                "category_slug": "travel",
                 "related_people_names": [],
             },
         )
+        assert create_r.status_code == 201, create_r.text
         contrib_id = create_r.json()["id"]
 
         # Submit → begin review → reject
@@ -426,7 +427,10 @@ class TestContributionWorkflow:
         )
         assert search_r.status_code == 200, search_r.text
         results = search_r.json().get("results", [])
-        assert all("xylophone-zebra" not in m.get("title", "") for m in results)
+        assert all(
+            "xylophone-zebra" not in m.get("memory", {}).get("description", "")
+            for m in results
+        )
 
     def test_approved_contribution_visible_in_memories(self, setup):
         """An approved contribution appears in the patient's memory list."""
@@ -441,10 +445,11 @@ class TestContributionWorkflow:
             json={
                 "title": unique_title,
                 "description": "This should be visible after approval.",
-                "category_slug": "general",
+                "category_slug": "family",
                 "related_people_names": [],
             },
         )
+        assert create_r.status_code == 201, create_r.text
         contrib_id = create_r.json()["id"]
 
         c.post(f"/api/v1/patients/{pid}/contributions/{contrib_id}/submit", headers=secondary)
@@ -461,7 +466,9 @@ class TestContributionWorkflow:
         # Fetch memory list — approved contribution should be there
         list_r = c.get(f"/api/v1/patients/{pid}/memories", headers=setup["primary"])
         assert list_r.status_code == 200, list_r.text
-        titles = [m["title"] for m in list_r.json().get("items", list_r.json())]
+        payload = list_r.json()
+        items = payload.get("items", payload) if isinstance(payload, dict) else payload
+        titles = [m["title"] for m in items]
         assert unique_title in titles
 
     def test_unauthorized_approval_blocked(self, setup):
@@ -476,10 +483,11 @@ class TestContributionWorkflow:
             json={
                 "title": "Afternoon Walk",
                 "description": "We walked along the river.",
-                "category_slug": "general",
+                "category_slug": "family",
                 "related_people_names": [],
             },
         )
+        assert create_r.status_code == 201, create_r.text
         contrib_id = create_r.json()["id"]
         c.post(f"/api/v1/patients/{pid}/contributions/{contrib_id}/submit", headers=secondary)
         c.post(
@@ -507,10 +515,11 @@ class TestContributionWorkflow:
             json={
                 "title": "Tea Time Story",
                 "description": "Every afternoon we had tea and biscuits.",
-                "category_slug": "routine",
+                "category_slug": "daily_life",
                 "related_people_names": [],
             },
         )
+        assert create_r.status_code == 201, create_r.text
         contrib_id = create_r.json()["id"]
         c.post(f"/api/v1/patients/{pid}/contributions/{contrib_id}/submit", headers=secondary)
 
@@ -554,13 +563,13 @@ class TestVoiceMessages:
         fake_audio.name = "greeting.wav"
 
         r = c.post(
-            f"/api/v1/patients/{pid}/voice-messages",
+            f"/api/v1/patients/{pid}/contributions/voice-messages",
             headers=setup["secondary"],
             data={
                 "title": "A warm greeting",
                 "memory_id": memory["id"],
             },
-            files={"file": ("greeting.wav", fake_audio, "audio/wav")},
+            files={"audio": ("greeting.wav", fake_audio, "audio/wav")},
         )
         assert r.status_code == 201, r.text
         body = r.json()
@@ -575,17 +584,18 @@ class TestVoiceMessages:
 
         fake_audio = io.BytesIO(b"RIFF\x00\x00\x00\x00WAVEfmt ")
         upload_r = c.post(
-            f"/api/v1/patients/{pid}/voice-messages",
+            f"/api/v1/patients/{pid}/contributions/voice-messages",
             headers=setup["primary"],
             data={"title": "Private greeting"},
-            files={"file": ("private.wav", fake_audio, "audio/wav")},
+            files={"audio": ("private.wav", fake_audio, "audio/wav")},
         )
+        assert upload_r.status_code == 201, upload_r.text
         voice_id = upload_r.json()["id"]
 
         # Unrelated third caregiver
         third_headers = _register(c, email=f"unrelated{uuid4().hex[:6]}@example.com")
         r = c.get(
-            f"/api/v1/patients/{pid}/voice-messages/{voice_id}/audio",
+            f"/api/v1/patients/{pid}/contributions/voice-messages/{voice_id}/audio",
             headers=third_headers,
         )
         assert r.status_code in (403, 404), r.text
@@ -601,18 +611,18 @@ class TestCaregiverDashboard:
         """Primary caregiver has access to their dashboard."""
         c = setup["client"]
         r = c.get(
-            f"/api/v1/patients/{setup['patient_id']}/caregiver-dashboard",
+            f"/api/v1/patients/{setup['patient_id']}/contributions/dashboard",
             headers=setup["primary"],
         )
         assert r.status_code == 200, r.text
         body = r.json()
-        assert "pending_review" in body or "caregivers" in body
+        assert "pending_submissions" in body or "caregivers" in body
 
     def test_patient_user_blocked_from_dashboard(self, setup):
         """A patient-role user cannot access the caregiver dashboard."""
         c = setup["client"]
         r = c.get(
-            f"/api/v1/patients/{setup['patient_id']}/caregiver-dashboard",
+            f"/api/v1/patients/{setup['patient_id']}/contributions/dashboard",
             headers=setup["patient_user"],
         )
         assert r.status_code == 403, r.text
@@ -622,7 +632,7 @@ class TestCaregiverDashboard:
         c = setup["client"]
         stranger_headers = _register(c, email=f"stranger{uuid4().hex[:6]}@example.com")
         r = c.get(
-            f"/api/v1/patients/{setup['patient_id']}/caregiver-dashboard",
+            f"/api/v1/patients/{setup['patient_id']}/contributions/dashboard",
             headers=stranger_headers,
         )
         assert r.status_code in (403, 404), r.text
@@ -656,6 +666,7 @@ class TestCaregiverDashboard:
                 "related_people_names": [],
             },
         )
+        assert create_r.status_code == 201, create_r.text
         contrib_id = create_r.json()["id"]
         c.post(
             f"/api/v1/patients/{pid}/contributions/{contrib_id}/submit",
@@ -664,13 +675,12 @@ class TestCaregiverDashboard:
 
         # Dashboard should include the submitted contribution
         dashboard_r = c.get(
-            f"/api/v1/patients/{pid}/caregiver-dashboard",
+            f"/api/v1/patients/{pid}/contributions/dashboard",
             headers=setup["primary"],
         )
         assert dashboard_r.status_code == 200, dashboard_r.text
         body = dashboard_r.json()
-        # Look in pending_review or draft_submissions depending on implementation
-        pending = body.get("pending_review", body.get("submitted_submissions", []))
+        pending = body.get("pending_submissions", [])
         assert any(s.get("id") == contrib_id for s in pending), (
             "Submitted contribution not found in dashboard pending queue"
         )

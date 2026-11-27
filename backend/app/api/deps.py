@@ -246,3 +246,4 @@ def require_roles(*allowed_roles: UserRole) -> Callable[[User], User]:
 
     return _dependency
 
+    

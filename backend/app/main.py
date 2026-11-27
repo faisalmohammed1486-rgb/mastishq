@@ -123,6 +123,9 @@ def create_app(
             response = await call_next(request)
             duration_ms = round((time.perf_counter() - start) * 1000, 2)
             response.headers["X-Request-ID"] = req_id
+            response.headers["X-Content-Type-Options"] = "nosniff"
+            response.headers["X-Frame-Options"] = "DENY"
+            response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
             logger.info(
                 "HTTP request completed",
                 extra={

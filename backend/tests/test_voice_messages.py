@@ -111,7 +111,7 @@ def _upload(
 def setup(tmp_path: Path):
     settings = _make_settings(tmp_path)
     app = create_app(settings=settings)
-    init_database(settings)
+    init_database(app.state.db_engine, app.state.session_factory)
 
     with TestClient(app) as client:
         carer = _register(client, email="carer@example.com", full_name="Main Carer")
@@ -165,6 +165,35 @@ class TestVoiceUpload:
 
         r = _upload(c, setup["carer"], other_patient_id)
         assert r.status_code in (403, 404), r.text
+
+    def test_upload_cross_patient_memory_link_blocked(self, setup):
+        """Caregiver cannot link a voice message to another patient's memory_id."""
+        c, carer, pid = setup["client"], setup["carer"], setup["patient_id"]
+        other_carer = _register(c, email="other_mem@example.com")
+        other_patient_id = _create_patient(c, other_carer, name="Other Mem Patient")
+        mem_r = c.post(
+            f"/api/v1/patients/{other_patient_id}/memories",
+            headers=other_carer,
+            json={
+                "title": "Other Patient Memory",
+                "description": "Private memory",
+                "category_slug": "family",
+            },
+        )
+        assert mem_r.status_code == 201, mem_r.text
+        other_mem_id = mem_r.json()["id"]
+
+        r = c.post(
+            f"/api/v1/patients/{pid}/voice-messages",
+            headers=carer,
+            data={
+                "title": "Cross Link Attempt",
+                "consent_acknowledged": "true",
+                "memory_id": other_mem_id,
+            },
+            files={"audio": ("hello.wav", io.BytesIO(_fake_wav()), "audio/wav")},
+        )
+        assert r.status_code == 404, r.text
 
 
 # ---------------------------------------------------------------------------

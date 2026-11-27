@@ -95,10 +95,25 @@ def _grant_consent(
     patient_id: str,
     scope: str,
 ) -> None:
-    r = client.post(
-        f"/api/v1/patients/{patient_id}/consents",
+    r = client.put(
+        f"/api/v1/patients/{patient_id}/consents/{scope}",
         headers=headers,
-        json={"scope": scope, "status": "granted"},
+        json={"status": "granted"},
+    )
+    assert r.status_code in (200, 201), r.text
+
+
+def _revoke_consent(
+    client: TestClient,
+    headers: dict[str, str],
+    *,
+    patient_id: str,
+    scope: str,
+) -> None:
+    r = client.put(
+        f"/api/v1/patients/{patient_id}/consents/{scope}",
+        headers=headers,
+        json={"status": "revoked"},
     )
     assert r.status_code in (200, 201), r.text
 
@@ -113,13 +128,12 @@ def setup(tmp_path: Path):
     """Create a fresh app, caregiver, and patient for each test."""
     settings = _make_settings(tmp_path)
     app = create_app(settings=settings)
-    init_database(settings)
-    client = TestClient(app, raise_server_exceptions=True)
+    init_database(app.state.db_engine, app.state.session_factory)
+    with TestClient(app, raise_server_exceptions=True) as client:
+        headers = _register(client, email="caregiver@test.com")
+        patient_id = _create_patient(client, headers)
 
-    headers = _register(client, email="caregiver@test.com")
-    patient_id = _create_patient(client, headers)
-
-    return client, headers, patient_id
+        yield client, headers, patient_id
 
 
 # ---------------------------------------------------------------------------
@@ -142,15 +156,25 @@ class TestOrchestratorStatus:
 
     def test_status_features_all_unavailable_with_no_consents(self, setup):
         client, headers, patient_id = setup
+        for scope in (
+            "memory_storage",
+            "semantic_indexing",
+            "media_storage",
+            "caregiver_sharing",
+            "ai_storytelling",
+            "voice_playback",
+            "face_recognition",
+            "object_recognition",
+        ):
+            _revoke_consent(client, headers, patient_id=patient_id, scope=scope)
         r = client.get(
             f"/api/v1/patients/{patient_id}/orchestrator/status",
             headers=headers,
         )
         assert r.status_code == 200
         availability = r.json()["feature_availability"]
-        # Every feature requires at least one consent — none granted yet
         assert all(not v for v in availability.values()), (
-            "Expected all features unavailable without consent"
+            "Expected all features unavailable when all consents are revoked"
         )
 
     def test_status_memory_lane_available_after_consent(self, setup):
@@ -194,6 +218,7 @@ class TestOrchestratorInvoke:
 
     def test_memory_lane_denied_without_consent(self, setup):
         client, headers, patient_id = setup
+        _revoke_consent(client, headers, patient_id=patient_id, scope="memory_storage")
         r = client.post(
             f"/api/v1/patients/{patient_id}/orchestrator/invoke",
             headers=headers,
@@ -286,9 +311,10 @@ class TestOrchestratorInvoke:
     # --- Memory conversation (requires: memory_storage, ai_storytelling) ---
 
     def test_conversation_denied_partial_consent(self, setup):
-        """Only memory_storage granted — ai_storytelling still missing → 403."""
+        """Only memory_storage granted — ai_storytelling revoked → 403."""
         client, headers, patient_id = setup
         _grant_consent(client, headers, patient_id=patient_id, scope="memory_storage")
+        _revoke_consent(client, headers, patient_id=patient_id, scope="ai_storytelling")
         r = client.post(
             f"/api/v1/patients/{patient_id}/orchestrator/invoke",
             headers=headers,

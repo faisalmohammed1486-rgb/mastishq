@@ -60,3 +60,11 @@ def test_unknown_route_uses_standard_error_envelope(client: TestClient) -> None:
     payload = response.json()
     assert payload["error"]["code"] == "http_404"
     assert payload["error"]["request_id"] == "req-123"
+
+
+def test_security_headers_present_on_responses(client: TestClient) -> None:
+    response = client.get("/api/v1/health")
+    assert response.status_code == 200
+    assert response.headers.get("X-Content-Type-Options") == "nosniff"
+    assert response.headers.get("X-Frame-Options") == "DENY"
+    assert response.headers.get("Referrer-Policy") == "strict-origin-when-cross-origin"

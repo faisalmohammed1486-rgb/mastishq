@@ -61,7 +61,11 @@ export function AuthorizedImage({
 
   if (!src) {
     return (
-      <div className="flex h-40 w-full animate-pulse items-center justify-center rounded-xl border border-navy-700 bg-navy-900 text-xs text-slate-400">
+      <div
+        role="img"
+        aria-label={alt}
+        className="flex h-40 w-full animate-pulse items-center justify-center rounded-xl border border-navy-700 bg-navy-900 text-xs text-slate-400"
+      >
         Loading image...
       </div>
     );

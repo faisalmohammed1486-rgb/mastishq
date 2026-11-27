@@ -26,7 +26,7 @@ from app.core.exceptions import AppError
 from app.models.caregiver import FamilyMember
 from app.models.companion import VoiceRecording
 from app.models.enums import ConsentStatus
-from app.models.governance import AuditLog
+from app.models.memory import Memory
 from app.models.user import User
 from app.repositories.storage import LocalObjectStorage
 from app.schemas.voice_messages import (
@@ -34,6 +34,7 @@ from app.schemas.voice_messages import (
     VoiceMessageRead,
     VoiceMessageUpdate,
 )
+from app.services.audit_service import AuditService
 from app.services.authorization_service import AuthorizationService, PatientContext
 
 
@@ -72,17 +73,19 @@ class FamiliarVoiceService:
                     "Please check the consent box and try again."
                 ),
                 code="consent_not_acknowledged",
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             )
 
         ctx = self._auth_svc.resolve_patient_access(
-            user=user, patient_id=patient_id, write=True
+            user=user, patient_id=patient_id, requirement="manage_memories"
         )
         _ = ctx  # access check performed inside resolve_patient_access
 
-        # Validate optional family_member_id belongs to this patient
+        # Validate optional family_member_id and memory_id belong to this patient
         if family_member_id is not None:
             self._verify_family_member(patient_id, family_member_id)
+        if memory_id is not None:
+            self._verify_memory(patient_id, memory_id)
 
         target_id = uuid4()
         storage_key, _checksum, byte_size = self._storage.save_voice_message(
@@ -137,7 +140,7 @@ class FamiliarVoiceService:
     ) -> list[VoiceMessageRead]:
         """Return all voice messages the caller is authorised to see."""
         ctx = self._auth_svc.resolve_patient_access(
-            user=user, patient_id=patient_id, write=False
+            user=user, patient_id=patient_id, requirement="view"
         )
 
         q = (
@@ -183,7 +186,7 @@ class FamiliarVoiceService:
     ) -> VoiceMessageRead:
         """Return metadata for a single recording."""
         ctx = self._auth_svc.resolve_patient_access(
-            user=user, patient_id=patient_id, write=False
+            user=user, patient_id=patient_id, requirement="view"
         )
         recording = self._load(patient_id, voice_id)
         self._check_access(ctx, recording)
@@ -212,7 +215,7 @@ class FamiliarVoiceService:
     ) -> tuple[VoiceRecording, bytes]:
         """Authorise and return audio bytes for playback."""
         ctx = self._auth_svc.resolve_patient_access(
-            user=user, patient_id=patient_id, write=False
+            user=user, patient_id=patient_id, requirement="view"
         )
         recording = self._load(patient_id, voice_id)
         self._check_access(ctx, recording)
@@ -242,7 +245,7 @@ class FamiliarVoiceService:
     ) -> VoiceMessageRead:
         """Update metadata fields (caregivers / admins only)."""
         ctx = self._auth_svc.resolve_patient_access(
-            user=user, patient_id=patient_id, write=True
+            user=user, patient_id=patient_id, requirement="manage_memories"
         )
         _ = ctx  # access check performed inside resolve_patient_access
         if ctx.is_patient_owner:
@@ -258,6 +261,7 @@ class FamiliarVoiceService:
         if payload.description is not None:
             recording.description = payload.description.strip() or None
         if payload.memory_id is not None:
+            self._verify_memory(patient_id, payload.memory_id)
             recording.memory_id = payload.memory_id
         if payload.family_member_id is not None:
             self._verify_family_member(patient_id, payload.family_member_id)
@@ -273,7 +277,7 @@ class FamiliarVoiceService:
             action="voice_message.update",
             resource_type="voice_recording",
             resource_id=recording.id,
-            detail=payload.model_dump(exclude_none=True),
+            detail=payload.model_dump(mode="json", exclude_none=True),
         )
         self._db.commit()
         self._db.refresh(recording)
@@ -302,7 +306,7 @@ class FamiliarVoiceService:
     ) -> VoiceMessageRead:
         """Revoke consent for a voice recording; makes it unavailable for playback."""
         ctx = self._auth_svc.resolve_patient_access(
-            user=user, patient_id=patient_id, write=True
+            user=user, patient_id=patient_id, requirement="manage_consents"
         )
         _ = ctx  # access check performed inside resolve_patient_access
         if ctx.is_patient_owner:
@@ -348,7 +352,7 @@ class FamiliarVoiceService:
     ) -> None:
         """Permanently delete the recording and its stored audio file."""
         ctx = self._auth_svc.resolve_patient_access(
-            user=user, patient_id=patient_id, write=True
+            user=user, patient_id=patient_id, requirement="manage_memories"
         )
         _ = ctx  # access check performed inside resolve_patient_access
         if ctx.is_patient_owner:
@@ -420,6 +424,21 @@ class FamiliarVoiceService:
             )
         return fm
 
+    def _verify_memory(self, patient_id: UUID, memory_id: UUID) -> Memory:
+        mem = self._db.scalar(
+            select(Memory).where(
+                Memory.id == memory_id,
+                Memory.patient_id == patient_id,
+            )
+        )
+        if mem is None:
+            raise AppError(
+                message="Memory not found for this patient.",
+                code="memory_not_found",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+        return mem
+
     def _fetch_names(self, user_ids: set[UUID]) -> dict[UUID, str]:
         if not user_ids:
             return {}
@@ -439,8 +458,8 @@ class FamiliarVoiceService:
         return {
             fm.id: FamilyMemberSummary(
                 id=fm.id,
-                name=fm.name,
-                relationship=getattr(fm, "relationship_label", None),
+                name=fm.full_name,
+                relationship=fm.relationship_to_patient,
             )
             for fm in rows
         }
@@ -485,13 +504,12 @@ class FamiliarVoiceService:
         resource_id: UUID,
         detail: dict,
     ) -> None:
-        self._db.add(
-            AuditLog(
-                patient_id=patient_id,
-                actor_user_id=user.id,
-                action=action,
-                resource_type=resource_type,
-                resource_id=str(resource_id),
-                detail=detail,
-            )
+        AuditService(self._db).record(
+            patient_id=patient_id,
+            actor_user_id=user.id,
+            action=action,
+            resource_type=resource_type,
+            resource_id=resource_id,
+            details=detail,
+            commit=False,
         )
