@@ -5,6 +5,7 @@ import {
   Clock,
   Eye,
   HeartHandshake,
+  Home,
   LogIn,
   MessageCircleHeart,
   Mic,
@@ -24,6 +25,7 @@ import { CompanionPage } from "./pages/CompanionPage";
 import { ConversationPage } from "./pages/ConversationPage";
 import { LandingPage } from "./pages/LandingPage";
 import { LoginPage } from "./pages/LoginPage";
+import PatientHomePage from "./pages/PatientHomePage";
 import { MemoriesPage } from "./pages/MemoriesPage";
 import { MemoryLanePage } from "./pages/MemoryLanePage";
 import { PatientSelectionPage } from "./pages/PatientSelectionPage";
@@ -38,6 +40,7 @@ type AppRoute =
   | "login"
   | "register"
   | "patients"
+  | "home"
   | "memory-lane"
   | "people"
   | "awareness"
@@ -59,6 +62,7 @@ export function App() {
       !user &&
       [
         "patients",
+        "home",
         "memory-lane",
         "people",
         "awareness",
@@ -79,6 +83,7 @@ export function App() {
 
   const navItems: Array<{ id: AppRoute; label: string; icon: typeof Users }> = user
     ? [
+        { id: "home", label: "Home", icon: Home },
         { id: "memory-lane", label: "Memory Lane", icon: Clock },
         { id: "conversation", label: "Talk", icon: MessageCircleHeart },
         { id: "companion", label: "Companion", icon: CalendarClock },
@@ -152,7 +157,7 @@ export function App() {
           </div>
         ) : resolvedRoute === "login" ? (
           <LoginPage
-            onSuccess={() => setRoute("memory-lane")}
+            onSuccess={() => setRoute("home")}
             onNavigateRegister={() => setRoute("register")}
             onBack={() => setRoute("landing")}
           />
@@ -163,7 +168,9 @@ export function App() {
             onBack={() => setRoute("landing")}
           />
         ) : resolvedRoute === "patients" ? (
-          <PatientSelectionPage onSelectPatient={() => setRoute("memory-lane")} />
+          <PatientSelectionPage onSelectPatient={() => setRoute("home")} />
+        ) : resolvedRoute === "home" ? (
+          <PatientHomePage setRoute={setRoute} />
         ) : resolvedRoute === "memory-lane" ? (
           <MemoryLanePage />
         ) : resolvedRoute === "people" ? (

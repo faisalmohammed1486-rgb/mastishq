@@ -9,6 +9,7 @@ from app.api.v1.endpoints.contributions import router as contributions_router
 from app.api.v1.endpoints.conversation import router as conversation_router
 from app.api.v1.endpoints.health import router as health_router
 from app.api.v1.endpoints.memories import router as memories_router
+from app.api.v1.endpoints.orchestrator import router as orchestrator_router
 from app.api.v1.endpoints.patients import router as patients_router
 from app.api.v1.endpoints.people import router as people_router
 from app.api.v1.endpoints.voice_messages import router as voice_messages_router
@@ -24,3 +25,4 @@ api_v1_router.include_router(companion_router)
 api_v1_router.include_router(conversation_router)
 api_v1_router.include_router(contributions_router)
 api_v1_router.include_router(voice_messages_router)
+api_v1_router.include_router(orchestrator_router)

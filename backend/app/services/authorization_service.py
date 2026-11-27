@@ -164,3 +164,7 @@ class AuthorizationService:
                 status_code=status.HTTP_403_FORBIDDEN,
                 details={"scope": scope.value},
             )
+
+
+# Backward-compatibility alias used by voice_message_service and other Phase 08 modules.
+PatientContext = PatientAccessContext
