@@ -349,5 +349,32 @@ class VoiceRecording(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
     )
 
+    # Phase 08 — Familiar Voice Messages management fields
+    family_member_id: Mapped[UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey("family_members.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    is_available: Mapped[bool] = mapped_column(
+        Boolean, default=True, nullable=False, index=True
+    )
+    scheduled_playback_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Explicit consent acknowledgement checkbox at upload time
+    consent_acknowledged: Mapped[bool] = mapped_column(
+        Boolean, default=False, nullable=False
+    )
+    consent_revoked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    consent_revoked_by_user_id: Mapped[UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
     patient: Mapped["Patient"] = relationship("Patient", back_populates="voice_recordings")
     memory: Mapped["Memory | None"] = relationship("Memory", back_populates="voice_messages")

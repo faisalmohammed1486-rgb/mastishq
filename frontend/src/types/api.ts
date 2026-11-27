@@ -584,3 +584,47 @@ export interface CaregiverDashboard {
   voice_messages: VoiceContribution[];
   contribution_history: AuditLogEntry[];
 }
+
+// Phase 08 — Familiar Voice Messages
+export interface FamilyMemberSummary {
+  id: string;
+  name: string;
+  relationship: string | null;
+}
+
+export interface VoiceMessage {
+  id: string;
+  patient_id: string;
+  recorded_by_user_id: string;
+  recorded_by_name: string | null;
+  family_member_id: string | null;
+  family_member: FamilyMemberSummary | null;
+  memory_id: string | null;
+  title: string;
+  description: string | null;
+  transcript: string | null;
+  mime_type: string;
+  file_size_bytes: number | null;
+  duration_seconds: number | null;
+  consent_status: string;
+  consent_acknowledged: boolean;
+  consent_revoked_at: string | null;
+  is_available: boolean;
+  scheduled_playback_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface VoiceMessageListResponse {
+  items: VoiceMessage[];
+  total: number;
+}
+
+export interface VoiceMessageUpdate {
+  title?: string;
+  description?: string;
+  memory_id?: string | null;
+  family_member_id?: string | null;
+  is_available?: boolean;
+  scheduled_playback_at?: string | null;
+}

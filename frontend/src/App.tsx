@@ -7,15 +7,18 @@ import {
   HeartHandshake,
   LogIn,
   MessageCircleHeart,
+  Mic,
   ScanFace,
   ShieldCheck,
   User,
   UserPlus,
   Users,
+  Volume2,
 } from "lucide-react";
 import { env } from "./config/env";
 import { useAuth } from "./context/AuthContext";
 import { AwarenessPage } from "./pages/AwarenessPage";
+import AudioLibraryPage from "./pages/AudioLibraryPage";
 import { CaregiverNetworkPage } from "./pages/CaregiverNetworkPage";
 import { CompanionPage } from "./pages/CompanionPage";
 import { ConversationPage } from "./pages/ConversationPage";
@@ -28,6 +31,7 @@ import { PeopleMemoryPage } from "./pages/PeopleMemoryPage";
 import { PermissionsPage } from "./pages/PermissionsPage";
 import { ProfilePage } from "./pages/ProfilePage";
 import { RegisterPage } from "./pages/RegisterPage";
+import VoiceRecorderPage from "./pages/VoiceRecorderPage";
 
 type AppRoute =
   | "landing"
@@ -42,7 +46,9 @@ type AppRoute =
   | "network"
   | "memories"
   | "permissions"
-  | "profile";
+  | "profile"
+  | "voice-recorder"
+  | "audio-library";
 
 export function App() {
   const { user, activePatient, initializing } = useAuth();
@@ -62,6 +68,8 @@ export function App() {
         "memories",
         "permissions",
         "profile",
+        "voice-recorder",
+        "audio-library",
       ].includes(route)
     ) {
       return "login";
@@ -79,6 +87,8 @@ export function App() {
         { id: "patients", label: "Patients", icon: Users },
         { id: "network", label: "Network", icon: HeartHandshake },
         { id: "memories", label: "Manage", icon: BookHeart },
+        { id: "voice-recorder", label: "Record", icon: Mic },
+        { id: "audio-library", label: "Listen", icon: Volume2 },
         { id: "permissions", label: "Permissions", icon: ShieldCheck },
         { id: "profile", label: "Profile", icon: User },
       ]
@@ -166,6 +176,10 @@ export function App() {
           <ConversationPage />
         ) : resolvedRoute === "network" ? (
           <CaregiverNetworkPage />
+        ) : resolvedRoute === "voice-recorder" ? (
+          <VoiceRecorderPage />
+        ) : resolvedRoute === "audio-library" ? (
+          <AudioLibraryPage />
         ) : resolvedRoute === "memories" ? (
           <MemoriesPage />
         ) : resolvedRoute === "permissions" ? (
