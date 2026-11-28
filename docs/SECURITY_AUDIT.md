@@ -51,12 +51,12 @@
 | Default scopes on patient creation | `memory_storage`, `semantic_indexing`, `media_storage`, `caregiver_sharing`, `ai_storytelling` | ✅ |
 | Face/object recognition require explicit opt-in | Yes — not in default set | ✅ |
 
-### Contribution Approval
+### Patient-Visible Memory Sharing
 
 | Item | Finding | Status |
 |------|---------|--------|
-| Only approved memories used in AI context | Yes — `Memory.status == "approved"` filter in Qdrant payload | ✅ |
-| Approval requires primary caregiver role | Yes — `requirement="verify_memories"` authorization check | ✅ |
+| Patient context includes only shared, consented memories | Enforced by workflow and consent checks in PostgreSQL before returning results | ✅ |
+| Memory/photo verification approval workflow | Removed; drafts remain private and can be shared directly by an authorized caregiver | N/A |
 
 ---
 
@@ -85,7 +85,7 @@
 | Item | Finding | Status |
 |------|---------|--------|
 | Patient ID filter on every search | Yes — `Filter(must=[FieldCondition(key="patient_id", ...)])` | ✅ |
-| Only approved memories indexed | Yes — `status=approved` payload filter on retrieval | ✅ |
+| Only shared memories indexed | Yes — indexing requires shared workflow stage and granted consent | ✅ |
 
 ---
 
@@ -95,11 +95,11 @@
 |------|---------|--------|
 | User input sanitization before prompt | Input is passed as a question field, not injected into instructions | ✅ |
 | System prompt instructs no hallucination | Yes — explicit instruction to stay within retrieved context | ✅ |
-| Memory context is pre-approved | Yes — only `status=approved` memories are retrieved for LLM | ✅ |
+| Memory context is patient-shared | Yes — only shared, consented memories are retrieved for LLM | ✅ |
 | LLM cannot access raw DB | No DB credentials or ORM in LLM context | ✅ |
 
 > [!NOTE]
-> Prompt injection remains a theoretical risk in all LLM-based systems. The system mitigates this by separating user input from system instructions and by retrieving only pre-approved, caregiver-verified memories.
+> Prompt injection remains a theoretical risk in all LLM-based systems. The system mitigates this by separating user input from system instructions and by retrieving only patient-shared, consented memories.
 
 ---
 

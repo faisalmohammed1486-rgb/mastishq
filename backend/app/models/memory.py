@@ -119,7 +119,7 @@ class Memory(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     related_people_names: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     verification_status: Mapped[str] = mapped_column(
         String(32),
-        default=VerificationStatus.PENDING.value,
+        default=VerificationStatus.VERIFIED.value,
         index=True,
         nullable=False,
     )

@@ -1,10 +1,10 @@
-"""Memory CRUD, photograph management, verification, and Qdrant synchronization service."""
+"""Memory CRUD, photograph management, and Qdrant synchronization service."""
 
 from datetime import UTC, date, datetime
 from uuid import UUID
 
 from fastapi import status
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.exceptions import AppError
@@ -21,7 +21,6 @@ from app.repositories.storage import LocalObjectStorage
 from app.schemas.memory import (
     MemoryCreate,
     MemoryUpdate,
-    MemoryVerifyRequest,
     PhotographUpdateRequest,
 )
 from app.services.audit_service import AuditService
@@ -30,7 +29,7 @@ from app.services.qdrant_service import QdrantMemoryStore
 
 
 class MemoryService:
-    """Manages patient-scoped memories, photographs, verification, and vector sync."""
+    """Manages patient-scoped memories, photographs, and vector sync."""
 
     def __init__(
         self,
@@ -81,8 +80,8 @@ class MemoryService:
 
         if ctx.is_patient_owner:
             stmt = stmt.where(
-                Memory.verification_status == VerificationStatus.VERIFIED.value,
                 Memory.consent_status == ConsentStatus.GRANTED.value,
+                Memory.workflow_stage == ContributionStage.APPROVED.value,
             )
         elif verification_status is not None:
             stmt = stmt.where(Memory.verification_status == verification_status.value)
@@ -101,11 +100,11 @@ class MemoryService:
         )
         memory = self._load_memory(patient_id, memory_id)
         if ctx.is_patient_owner and (
-            memory.verification_status != VerificationStatus.VERIFIED.value
+            memory.workflow_stage != ContributionStage.APPROVED.value
             or memory.consent_status != ConsentStatus.GRANTED.value
         ):
             raise AppError(
-                message="Memory is not available for patient viewing.",
+                message="This memory is not shared with the patient.",
                 code="memory_not_accessible",
                 status_code=status.HTTP_403_FORBIDDEN,
             )
@@ -119,7 +118,7 @@ class MemoryService:
         payload: MemoryCreate,
     ) -> Memory:
         """Create a new memory for a patient and synchronize with Qdrant if consented."""
-        ctx = self._authz.resolve_patient_access(
+        self._authz.resolve_patient_access(
             user=user, patient_id=patient_id, requirement="manage_memories"
         )
         self._authz.require_consent(patient_id, ConsentScope.MEMORY_STORAGE)
@@ -127,12 +126,8 @@ class MemoryService:
         category = self._resolve_category(payload.category_slug)
         family_members = self._resolve_family_members(patient_id, payload.family_member_ids)
 
-        auto_verify = ctx.can_verify_memories or user.role == UserRole.ADMINISTRATOR.value
-        verification = (
-            VerificationStatus.VERIFIED.value
-            if auto_verify
-            else VerificationStatus.PENDING.value
-        )
+        verification = VerificationStatus.VERIFIED.value
+        now = datetime.now(UTC)
 
         event_year, date_precision = self._resolve_date_metadata(
             event_date=payload.event_date,
@@ -158,17 +153,9 @@ class MemoryService:
                 name.strip() for name in payload.related_people_names if name.strip()
             ],
             verification_status=verification,
-            verified_by_user_id=user.id if auto_verify else None,
-            verified_at=datetime.now(UTC) if auto_verify else None,
-            workflow_stage=(
-                ContributionStage.APPROVED.value
-                if auto_verify
-                else ContributionStage.PENDING_REVIEW.value
-            ),
+            workflow_stage=ContributionStage.APPROVED.value,
             submitted_by_user_id=user.id,
-            submitted_at=datetime.now(UTC),
-            reviewed_by_user_id=user.id if auto_verify else None,
-            reviewed_at=datetime.now(UTC) if auto_verify else None,
+            submitted_at=now,
             consent_status=payload.consent_status.value,
             sync_status=SyncStatus.PENDING.value,
         )
@@ -206,7 +193,7 @@ class MemoryService:
         memory = self._load_memory(patient_id, memory_id)
 
         if (
-            not ctx.can_verify_memories
+            not ctx.can_manage_other_memories
             and memory.contributor_id != user.id
             and user.role != UserRole.ADMINISTRATOR.value
         ):
@@ -272,55 +259,13 @@ class MemoryService:
         self._sync_single_memory(loaded)
         return self._load_memory(patient_id, memory.id)
 
-    def verify_memory(
-        self,
-        *,
-        user: User,
-        patient_id: UUID,
-        memory_id: UUID,
-        payload: MemoryVerifyRequest,
-    ) -> Memory:
-        """Approve or reject a submitted memory (primary caregiver or admin)."""
-        self._authz.resolve_patient_access(
-            user=user, patient_id=patient_id, requirement="verify_memories"
-        )
-        memory = self._load_memory(patient_id, memory_id)
-        now = datetime.now(UTC)
-        memory.verification_status = payload.verification_status.value
-        memory.verified_by_user_id = user.id
-        memory.verified_at = now
-        memory.reviewed_by_user_id = user.id
-        memory.reviewed_at = now
-        if payload.verification_status == VerificationStatus.VERIFIED:
-            memory.workflow_stage = ContributionStage.APPROVED.value
-        elif payload.verification_status == VerificationStatus.REJECTED:
-            memory.workflow_stage = ContributionStage.REJECTED.value
-        else:
-            memory.workflow_stage = ContributionStage.PENDING_REVIEW.value
-
-        self._db.add(memory)
-        self._audit.record(
-            action="memory.verify",
-            resource_type="memory",
-            actor_user_id=user.id,
-            patient_id=patient_id,
-            resource_id=memory.id,
-            details={"verification_status": payload.verification_status.value},
-            commit=False,
-        )
-        self._db.commit()
-
-        loaded = self._load_memory(patient_id, memory.id)
-        self._sync_single_memory(loaded)
-        return self._load_memory(patient_id, memory.id)
-
     def delete_memory(self, *, user: User, patient_id: UUID, memory_id: UUID) -> None:
         """Delete a memory from PostgreSQL, local object storage, and Qdrant."""
         ctx = self._authz.resolve_patient_access(
             user=user, patient_id=patient_id, requirement="manage_memories"
         )
         memory = self._load_memory(patient_id, memory_id)
-        if not ctx.can_verify_memories and memory.contributor_id != user.id:
+        if not ctx.can_manage_other_memories and memory.contributor_id != user.id:
             raise AppError(
                 message="Only primary caregivers or the original contributor can delete a memory.",
                 code="forbidden_memory_delete",
@@ -355,9 +300,19 @@ class MemoryService:
             .order_by(MemoryImage.taken_date.desc().nullslast(), MemoryImage.created_at.desc())
         )
         if ctx.is_patient_owner:
-            stmt = stmt.join(Memory, MemoryImage.memory_id == Memory.id).where(
-                Memory.verification_status == VerificationStatus.VERIFIED.value,
-                Memory.consent_status == ConsentStatus.GRANTED.value,
+            if not self._authz.is_consent_granted(patient_id, ConsentScope.MEDIA_STORAGE):
+                return []
+            stmt = (
+                stmt.outerjoin(Memory, MemoryImage.memory_id == Memory.id)
+                .where(
+                    or_(
+                        MemoryImage.memory_id.is_(None),
+                        and_(
+                            Memory.consent_status == ConsentStatus.GRANTED.value,
+                            Memory.workflow_stage == ContributionStage.APPROVED.value,
+                        ),
+                    )
+                )
             )
         return list(self._db.scalars(stmt).unique().all())
 
@@ -525,12 +480,9 @@ class MemoryService:
             )
 
         if ctx.is_patient_owner:
+            self._authz.require_consent(patient_id, ConsentScope.MEDIA_STORAGE)
             if image.memory_id is None:
-                raise AppError(
-                    message="Unlinked photograph is not available in Patient Mode.",
-                    code="image_not_accessible",
-                    status_code=status.HTTP_403_FORBIDDEN,
-                )
+                return image, self._storage.read_bytes(image.storage_key)
             self.get_memory(user=user, patient_id=patient_id, memory_id=image.memory_id)
 
         data = self._storage.read_bytes(image.storage_key)
@@ -543,9 +495,7 @@ class MemoryService:
         should_index = (
             semantic_allowed
             and memory.consent_status == ConsentStatus.GRANTED.value
-            and memory.verification_status != VerificationStatus.REJECTED.value
-            and memory.workflow_stage
-            not in {ContributionStage.DRAFT.value, ContributionStage.REJECTED.value}
+            and memory.workflow_stage == ContributionStage.APPROVED.value
         )
         if should_index:
             if self._qdrant.upsert_memory(memory):

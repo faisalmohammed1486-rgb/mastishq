@@ -36,7 +36,7 @@ const CAREGIVER_ACTIONS = [
   {
     route: "memories",
     title: "Manage Memories",
-    description: "Add, review, and maintain caregiver-verified memory records.",
+    description: "Add, share, and maintain family memory records.",
     icon: BookHeart,
   },
   {

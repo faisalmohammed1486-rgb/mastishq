@@ -17,17 +17,6 @@ export function updatePersonEnrollmentConsent(
   });
 }
 
-export function verifyPerson(
-  patientId: string,
-  personId: string,
-  verification_status: "verified" | "rejected" | "pending",
-): Promise<PersonProfile> {
-  return apiFetch<PersonProfile>(`/patients/${patientId}/people/${personId}/verify`, {
-    method: "POST",
-    body: JSON.stringify({ verification_status }),
-  });
-}
-
 export function enrollPersonPhotos(
   patientId: string,
   personId: string,
@@ -41,6 +30,17 @@ export function enrollPersonPhotos(
     method: "POST",
     body: form,
   });
+}
+
+export function enrollExistingMemoryPhotograph(
+  patientId: string,
+  personId: string,
+  imageId: string,
+): Promise<PersonProfile> {
+  return apiFetch<PersonProfile>(
+    `/patients/${patientId}/people/${personId}/enroll-from-photograph/${imageId}`,
+    { method: "POST" },
+  );
 }
 
 export function deletePersonBiometrics(

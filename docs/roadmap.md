@@ -28,9 +28,9 @@ Each phase ends with working, tested vertical slices and updated documentation. 
 
 ## Phase 2 — Memory Lane & Familiar Voice Messages
 
-- **Backend Additions:** `Memory`, `MemoryMedia`, `KnownPerson`, `VoiceMessage` models, object storage adapter (`local` + `s3` protocol), Qdrant vector indexing for approved memories, and caregiver approval workflow.
+- **Backend Additions:** `Memory`, `MemoryMedia`, `KnownPerson`, `VoiceMessage` models, object storage adapter (`local` + `s3` protocol), Qdrant vector indexing for patient-shared memories, and consent-aware caregiver sharing.
 - **Features:**
-  - Caregiver memory submission (photos + life-story notes) and approval queue.
+  - Caregiver memory sharing (photos + life-story notes), with private drafts and no memory/photo approval queue.
   - Patient-facing **Memory Lane** chronological timeline with large-type storytelling cards.
   - **Familiar Voice Messages** upload, secure streaming, and single-tap patient playback.
 - **Exit Criteria:** Pending memories never appear in Patient Mode or vector search; media streams enforce patient authorization.
@@ -42,7 +42,7 @@ Each phase ends with working, tested vertical slices and updated documentation. 
 - **Backend Additions:** `Routine`, `ReminderEvent`, `ConversationTurn` models, Groq LLM integration with citation grounding, deterministic fallback when Groq is unavailable, STT/TTS adapter layer.
 - **Features:**
   - Daily routines and caregiver-entered medication reminders with acknowledgement & caregiver alerts.
-  - **Memory Conversation** with natural-language Q&A grounded strictly in approved patient memories and traceable `source_memory_ids`.
+  - **Memory Conversation** with natural-language Q&A grounded strictly in patient-shared memories and traceable `source_memory_ids`.
   - Optional voice input/output.
 - **Exit Criteria:** AI responses cite verified `memory_id`s; removing `GROQ_API_KEY` triggers clean retrieval-only fallback without `500` errors.
 

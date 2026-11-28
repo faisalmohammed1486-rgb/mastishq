@@ -13,7 +13,6 @@ from app.models.enums import (
     ConsentScope,
     ConsentStatus,
     ContributionStage,
-    VerificationStatus,
 )
 from app.schemas.memory import MemoryRead, MemorySearchHit, MemorySearchResponse
 from app.services.authorization_service import AuthorizationService
@@ -46,7 +45,7 @@ class MemoryRetrievalService:
         ctx = self._authz.resolve_patient_access(
             user=user, patient_id=patient_id, requirement="view"
         )
-        only_verified = True if ctx.is_patient_owner else not include_unverified
+        published_only = ctx.is_patient_owner or not include_unverified
 
         stmt = (
             select(Memory)
@@ -57,11 +56,10 @@ class MemoryRetrievalService:
             )
             .where(Memory.patient_id == patient_id)
         )
-        if only_verified:
+        if published_only:
             stmt = stmt.where(
-                Memory.verification_status == VerificationStatus.VERIFIED.value,
-                Memory.workflow_stage == ContributionStage.APPROVED.value,
                 Memory.consent_status == ConsentStatus.GRANTED.value,
+                Memory.workflow_stage == ContributionStage.APPROVED.value,
             )
         if category_slug:
             stmt = stmt.join(MemoryCategory, Memory.category_id == MemoryCategory.id).where(
@@ -95,7 +93,6 @@ class MemoryRetrievalService:
                     query=cleaned_query,
                     limit=max(limit * 2, 20),
                     category_slug=category_slug.lower().strip() if category_slug else None,
-                    only_verified=only_verified,
                 )
                 for match in q_matches:
                     if match.memory_id in candidate_by_id:

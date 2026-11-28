@@ -144,10 +144,6 @@ class QdrantFaceStore:
                     match=models.MatchValue(value="granted"),
                 ),
                 models.FieldCondition(
-                    key="verification_status",
-                    match=models.MatchValue(value="verified"),
-                ),
-                models.FieldCondition(
                     key="is_active",
                     match=models.MatchValue(value="true"),
                 ),

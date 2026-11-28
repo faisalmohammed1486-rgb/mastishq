@@ -424,7 +424,7 @@ export function ConversationPage() {
               Talk with {activePatient.preferred_name || activePatient.display_name}&apos;s Memories
             </h2>
             <p className="mt-1 text-sm text-slate-300">
-              Every reply comes strictly from verified, consented memories — never invented.
+              Every reply comes strictly from memories shared with the patient — never invented.
             </p>
           </div>
 

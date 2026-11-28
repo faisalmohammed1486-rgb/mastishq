@@ -2,7 +2,7 @@
 
 **Phase 07 — Masthishq**
 
-The Caregiver Contribution Network allows an extended family of authorized caregivers to collaboratively build and curate a patient's memory library. Every memory contribution passes through a structured approval workflow before it can be used by the AI companion.
+The Caregiver Contribution Network allows an extended family of authorized caregivers to collaboratively build a patient's memory library. Caregivers may save drafts or share memories directly; memory and photo approvals are not required.
 
 ---
 
@@ -50,7 +50,7 @@ A primary caregiver (or administrator) invites a family member or secondary care
 
 Each patient profile has a permanent share code. A registered caregiver can enter that code from the patient-selection screen to request access. The code identifies the patient; it is **not** an API key or a credential and does not grant access by itself.
 
-The patient or a primary caregiver reviews the request in the profile. Approval links the requester as a contributor, who can submit memories for review but cannot manage consent. Rejected requests do not grant access; the caregiver can submit a new request later.
+The patient or a primary caregiver reviews the access request in the profile. Approval links the requester as a contributor, who can share memories but cannot manage consent. Rejected requests do not grant access; the caregiver can submit a new request later.
 
 The profile displays the code and the outstanding access requests. Contributors can use the existing memory workflow, including photo and voice-message uploads. Video uploads are not currently supported.
 
@@ -65,57 +65,46 @@ The profile displays the code and the outstanding access requests. Contributors 
 
 ### Permission Levels
 
-| Level | Can contribute | Can approve | Can manage invitations |
+| Level | Can contribute | Can approve access requests | Can manage invitations |
 |-------|---------------|-------------|------------------------|
 | `viewer` | No | No | No |
 | `contributor` | Yes | No | No |
-| `reviewer` | Yes | Yes | No |
-| `manager` | Yes | Yes | Yes |
+| `primary` | Yes | Yes | Yes |
+| `administrator` | Yes | Yes | Yes |
 
 ---
 
-## Contribution Workflow
+## Contribution Sharing
 
-### Submission Stages
-
-| Stage | Meaning |
-|-------|---------|
-| `draft` | Created but not yet submitted for review |
-| `submitted` | Submitted by the contributor; awaiting review |
-| `pending_review` | A reviewer has opened the submission |
-| `approved` | Approved; eligible for AI retrieval and narration |
-| `rejected` | Rejected; not visible to the AI companion |
+Caregivers can save a private draft or share a contribution immediately. Sharing makes
+the memory available to the patient and AI features when the patient has granted the
+required memory-storage consent. No caregiver review or memory/photo approval step is
+required. Existing draft and rejected records remain private until a caregiver shares
+them; existing consented submissions are published by the database migration.
 
 ### Endpoints
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `POST` | `/api/v1/patients/{patient_id}/contributions` | Create a draft contribution |
-| `PATCH` | `/api/v1/patients/{patient_id}/contributions/{id}` | Update a draft |
-| `POST` | `/api/v1/patients/{patient_id}/contributions/{id}/submit` | Submit for review |
-| `POST` | `/api/v1/patients/{patient_id}/contributions/{id}/begin-review` | Begin review (reviewer/manager) |
-| `POST` | `/api/v1/patients/{patient_id}/contributions/{id}/review` | Approve or reject |
+| `POST` | `/api/v1/patients/{patient_id}/contributions` | Create a private draft or share immediately (`submit_immediately`) |
+| `PATCH` | `/api/v1/patients/{patient_id}/contributions/{id}` | Update a private draft |
+| `POST` | `/api/v1/patients/{patient_id}/contributions/{id}/submit` | Share a draft directly with the patient |
 | `GET` | `/api/v1/patients/{patient_id}/contributions` | List contributions |
-
-### Review Rules
-
-- Contributors **cannot** review their own submissions.
-- Only caregivers with `reviewer` or `manager` permission, or administrators, may approve.
-- Patient-role accounts are blocked from all review endpoints (HTTP 403).
-- A `rejection_reason` is required when rejecting a contribution.
-- Review identity, timestamp, and outcome are stored in the audit log.
 
 ---
 
-## AI Retrieval Gating
+## Patient Visibility and AI Retrieval
 
-The retrieval pipeline enforces `workflow_stage == approved` at three layers:
+Patient-facing retrieval requires granted memory-storage consent and excludes private
+drafts and rejected records:
 
-1. **`retrieval_service.search()`** — Qdrant vector search is restricted to approved memories.
-2. **`narration_service.narrate_memory()`** — Stage is checked before generating a narration.
-3. **`memory_service._sync_single_memory()`** — Only approved memories are indexed into Qdrant.
+1. **`retrieval_service.search()`** — Patient results are restricted to shared memories.
+2. **`narration_service.narrate_memory()`** — Narration is available for shared memories.
+3. **`memory_service._sync_single_memory()`** — Shared memories are indexed into Qdrant.
 
-Draft, submitted, pending-review, and rejected memories are **never** surfaced in AI-generated responses.
+Caregivers may view private drafts in their workspace. Caregiver-access requests still
+require patient approval, and biometric recognition continues to require patient-level
+and per-person consent.
 
 ---
 
@@ -143,10 +132,9 @@ The dashboard aggregates everything a primary caregiver needs to manage the cont
 
 - `caregivers` — Directory of active caregivers and their permission levels.
 - `pending_invitations` — Invitations awaiting acceptance.
-- `pending_review` — Submissions awaiting review.
-- `draft_submissions` — Drafts not yet submitted.
-- `approved_submissions` — Recently approved memories.
-- `rejected_submissions` — Recently rejected memories.
+- `draft_submissions` — Private drafts.
+- `approved_submissions` — Memories shared with the patient.
+- `pending_submissions` and `rejected_submissions` — Legacy workflow records, not a review queue.
 - `audit_log` — Recent audit entries for the patient.
 
 Only caregivers with an active relationship to the patient can access the dashboard. Patient-role accounts and unrelated caregivers receive HTTP 403.
@@ -164,8 +152,7 @@ Every significant action records an entry in `AuditLog`:
 | Invitation revoked | invitation ID, actor ID |
 | Caregiver access revoked | caregiver ID, permission history |
 | Contribution submitted | contribution ID, submitter ID |
-| Review opened | reviewer ID |
-| Approved / Rejected | decision, review notes, actor ID |
+| Access request reviewed | decision, actor ID |
 | Voice message uploaded | file metadata, uploader ID |
 
 ---
@@ -182,7 +169,7 @@ Every significant action records an entry in `AuditLog`:
 | `invitee_email` | String | Recipient email |
 | `invitee_name` | String | Recipient display name |
 | `relationship_label` | String | e.g. "daughter" |
-| `permission_level` | String | contributor / reviewer / manager |
+| `permission_level` | String | primary / contributor / viewer |
 | `token` | String | One-time URL-safe token for email links |
 | `status` | Enum | pending / accepted / rejected / revoked / expired |
 | `expires_at` | Timestamp | Auto-set to 7 days after creation |
@@ -192,13 +179,13 @@ Every significant action records an entry in `AuditLog`:
 
 | Column | Type | Notes |
 |--------|------|-------|
-| `workflow_stage` | Enum | draft / submitted / pending_review / approved / rejected |
+| `workflow_stage` | Enum | New records use draft or approved; older workflow values remain for migration compatibility |
 | `submitted_by_user_id` | UUID FK nullable | Contributor who submitted |
 | `submitted_at` | Timestamp nullable | Submission time |
-| `reviewed_by_user_id` | UUID FK nullable | Reviewer |
-| `reviewed_at` | Timestamp nullable | Review time |
-| `review_notes` | Text nullable | Reviewer's notes |
-| `rejection_reason` | Text nullable | Required on rejection |
+| `reviewed_by_user_id` | UUID FK nullable | Legacy review metadata |
+| `reviewed_at` | Timestamp nullable | Legacy review metadata |
+| `review_notes` | Text nullable | Legacy review metadata |
+| `rejection_reason` | Text nullable | Legacy review metadata |
 
 ### Extended `VoiceRecording` fields (Phase 07 additions)
 
@@ -224,7 +211,7 @@ Creates:
 ## Safety and Consent
 
 - Patient isolation is enforced at every endpoint via `AuthorizationService.resolve_patient_access()`.
-- Contributions can only enter the AI retrieval pipeline after explicit caregiver approval.
+- Shared contributions require patient memory-storage consent before entering AI retrieval.
 - Voice message audio is served only to users with an active caregiver relationship.
 - Invitation tokens are single-use and expire after 7 days.
-- No contribution — approved or otherwise — ever overrides verified medical information or clinical records.
+- No contribution — shared or otherwise — ever overrides verified medical information or clinical records.

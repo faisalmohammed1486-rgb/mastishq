@@ -37,7 +37,7 @@ class DetectedObjectItem(BaseModel):
 
 
 class EnvironmentalAwarenessResponse(BaseModel):
-    """Response from analyzing a camera frame for everyday objects and approved memories."""
+    """Response from analyzing a camera frame for everyday objects and shared memories."""
 
     patient_id: UUID
     frame_width: int

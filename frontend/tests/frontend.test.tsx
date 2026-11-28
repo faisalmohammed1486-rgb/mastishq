@@ -13,6 +13,7 @@ import { AuthorizedImage } from "../src/components/AuthorizedImage";
 import { BackendStatusBadge } from "../src/components/BackendStatusBadge";
 import { ModeSwitcher } from "../src/components/ModeSwitcher";
 import { AuthProvider } from "../src/context/AuthContext";
+import { CaregiverNetworkPage } from "../src/pages/CaregiverNetworkPage";
 import { LandingPage } from "../src/pages/LandingPage";
 import { LoginPage } from "../src/pages/LoginPage";
 import PatientHomePage from "../src/pages/PatientHomePage";
@@ -20,6 +21,11 @@ import { RegisterPage } from "../src/pages/RegisterPage";
 import { apiFetch, loadStoredTokens, saveStoredTokens } from "../src/services/apiClient";
 import { getPatientOrchestratorStatus, invokeFeature } from "../src/services/orchestrator";
 import { getNewPersonIntroduction } from "../src/services/people";
+import {
+  canManagePatientCaregivers,
+  canManagePatientConsents,
+} from "../src/utils/patientPermissions";
+import type { CaregiverRelationship, Patient, User } from "../src/types/api";
 
 // ---------------------------------------------------------------------------
 // Minimal browser-API polyfills for SSR / Node environment
@@ -69,6 +75,77 @@ beforeEach(() => {
 // ---------------------------------------------------------------------------
 
 describe("UI Components", () => {
+  it("matches consent and caregiver controls to patient access permissions", () => {
+    const patient: Patient = {
+      id: "patient-1",
+      user_id: "patient-user",
+      created_by_user_id: "patient-user",
+      display_name: "Patient",
+      preferred_name: null,
+      date_of_birth: null,
+      language_preference: "en",
+      notes: null,
+      created_at: "",
+      updated_at: "",
+    };
+    const caregiver: User = {
+      id: "caregiver-user",
+      email: "caregiver@example.com",
+      full_name: "Caregiver",
+      role: "caregiver" as const,
+      is_active: true,
+      created_at: "",
+      updated_at: "",
+      caregiver_profile: null,
+    };
+    const relationship: CaregiverRelationship = {
+      id: "relationship-1",
+      caregiver_id: "caregiver-1",
+      caregiver_user_id: caregiver.id,
+      caregiver_name: caregiver.full_name,
+      caregiver_email: caregiver.email,
+      patient_id: patient.id,
+      relationship_label: "Family contributor",
+      status: "active" as const,
+      permission_level: "contributor" as const,
+      can_manage_memories: false,
+      can_manage_consents: false,
+      created_at: "",
+      updated_at: "",
+    };
+
+    assert.equal(canManagePatientConsents(caregiver, patient, [relationship]), false);
+    assert.equal(
+      canManagePatientConsents(caregiver, patient, [
+        { ...relationship, can_manage_consents: true },
+      ]),
+      true,
+    );
+    assert.equal(canManagePatientCaregivers(caregiver, [relationship]), false);
+    assert.equal(
+      canManagePatientCaregivers(caregiver, [
+        { ...relationship, permission_level: "primary" },
+      ]),
+      true,
+    );
+    assert.equal(
+      canManagePatientConsents(
+        { ...caregiver, id: "patient-user", role: "patient" },
+        patient,
+        [],
+      ),
+      true,
+    );
+    assert.equal(
+      canManagePatientConsents(
+        { ...caregiver, id: "administrator", role: "administrator" },
+        patient,
+        [],
+      ),
+      true,
+    );
+  });
+
   it("announces only newly recognized family members", () => {
     const recognized = {
       status: "recognized" as const,
@@ -150,6 +227,18 @@ describe("UI Components", () => {
 // ---------------------------------------------------------------------------
 
 describe("Pages & Form Validation", () => {
+  it("does not render a contribution review queue or approval workflow", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(
+        AuthProvider,
+        null,
+        React.createElement(CaregiverNetworkPage),
+      ),
+    );
+    assert.doesNotMatch(html, /Contribution Review Queues|Submit for Review|Pending Approval/);
+    assert.match(html, /Caregiver Contribution Network/);
+  });
+
   it("LoginPage renders accessible required email and password inputs", () => {
     const html = renderToStaticMarkup(
       React.createElement(

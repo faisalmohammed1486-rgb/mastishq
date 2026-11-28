@@ -80,8 +80,6 @@ const CAREGIVER_ONLY_ROUTES: AppRoute[] = [
 ];
 
 const PATIENT_ONLY_ROUTES: AppRoute[] = [
-  "memory-lane",
-  "people",
   "awareness",
   "conversation",
   "audio-library",
@@ -125,10 +123,10 @@ export function App() {
     patientOnly?: boolean;
   }> = [
     { id: "home", label: "Home", icon: Home },
-    { id: "memory-lane", label: "Memory Lane", icon: Clock, patientOnly: true },
+    { id: "memory-lane", label: "Memory Lane", icon: Clock },
     { id: "conversation", label: "Talk", icon: MessageCircleHeart, patientOnly: true },
     { id: "companion", label: "Companion", icon: CalendarClock },
-    { id: "people", label: "People", icon: ScanFace, patientOnly: true },
+    { id: "people", label: "People", icon: ScanFace },
     { id: "awareness", label: "Awareness", icon: Eye, patientOnly: true },
     { id: "patients", label: "Patients", icon: Users, caregiverOnly: true },
     { id: "network", label: "Network", icon: HeartHandshake, caregiverOnly: true },

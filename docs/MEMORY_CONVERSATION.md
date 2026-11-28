@@ -7,8 +7,8 @@ Implemented in `backend/app/services/conversation_service.py` (`MemoryConversati
 1. **Authenticate user:** `get_current_user` validates JWT access tokens.
 2. **Identify active patient & consent:** `AuthorizationService.resolve_patient_access(..., requirement="view")` + `ConsentScope.AI_STORYTELLING` (and `ConsentScope.VOICE_PLAYBACK` gate for TTS).
 3. **Safety classification & question understanding:** Detects distressing language or requests for medical diagnosis/treatment, and resolves short follow-up questions using recent turns strictly within the same `patient_id` and `ConversationSession`.
-4. **Retrieve approved memories:** Queries `MemoryRetrievalService.search(..., mode="hybrid", include_unverified=False)` over PostgreSQL + Qdrant.
-5. **Filter by patient & permissions:** Only caregiver-verified, consented memories for `patient_id` are eligible; the LLM never accesses unrestricted database records.
+4. **Retrieve shared memories:** Queries `MemoryRetrievalService.search(..., mode="hybrid", include_unverified=False)` over PostgreSQL + Qdrant.
+5. **Filter by patient & permissions:** Only shared, consented memories for `patient_id` are eligible; the LLM never accesses unrestricted database records.
 6. **Rank & verify evidence:** Filters hits against substantive query overlap / threshold; if insufficient evidence exists, returns verbatim: `"I don't have that memory available right now. Perhaps we can ask your family?"`.
 7. **Grounded Groq generation:** Prompts Groq with structured `evidence_memories` JSON and strict zero-fabrication rules.
 8. **Post-generation validation:** `_validate_grounded_response` rejects invented years, medical claims, or ungrounded proper nouns, replacing rejected output with a deterministic evidence-only summary (`hallucination_rejected=True`).

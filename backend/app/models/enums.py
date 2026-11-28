@@ -46,7 +46,7 @@ class PatientAccessRequestStatus(StrEnum):
 
 
 class ContributionStage(StrEnum):
-    """Multi-caregiver memory contribution and approval workflow stages."""
+    """Memory publication stages, including legacy review states."""
 
     DRAFT = "draft"
     SUBMITTED = "submitted"

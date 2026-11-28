@@ -44,7 +44,7 @@ flowchart LR
 | :--- | :--- | :--- |
 | **API / Transport** | `backend/app/api/` | HTTP routing, dependency injection, auth/consent enforcement, response serialization. Zero SQL or ML code. |
 | **Schemas** | `backend/app/schemas/` | Strict Pydantic v2 input/output contracts, pagination envelopes, error structures. |
-| **Services** | `backend/app/services/` | Business rules, caregiver approval workflows, AI orchestration, retrieval-grounded prompt assembly, fallback handling. |
+| **Services** | `backend/app/services/` | Business rules, caregiver-access approvals, patient-consented memory sharing, AI orchestration, retrieval-grounded prompts, fallback handling. |
 | **Repositories** | `backend/app/repositories/` | Patient-scoped PostgreSQL queries, Qdrant vector search filters, and object storage signed-URL / stream adapters. |
 | **Models** | `backend/app/models/` | SQLAlchemy ORM definitions and Alembic migration metadata. |
 | **Core** | `backend/app/core/` | Environment settings (`pydantic-settings`), structured JSON/console logging, correlation IDs, exception handlers. |
@@ -58,7 +58,7 @@ All AI capabilities are isolated behind service interfaces in `backend/app/servi
 1. **Retrieval-Grounded Generation (Memory Conversation & Storytelling):**
    - Queries Qdrant filtered by `patient_id` and `approval_status == "approved"` + active `consent_scope`.
    - Passes retrieved memory snippets with immutable `memory_id` citations to Groq LLM.
-   - Responses store `source_memory_ids` and retrieval scores so every generated statement can be traced back to caregiver-approved records.
+   - Responses store `source_memory_ids` and retrieval scores so every generated statement can be traced back to shared family records.
 2. **Environmental Awareness (Camera-Based Recognition):**
    - **OpenCV** handles frame decoding, resizing, and privacy-safe temporary buffer processing (raw frames are never persisted unless explicitly saved as a memory).
    - **YOLO** detects everyday objects; **InsightFace** computes face embeddings matched strictly against consented, patient-scoped known-person embeddings.
@@ -137,7 +137,7 @@ Applied to every AI-generated personal-memory response before it is returned to 
 2. **Empty source list** — grounding failure unless rule 1 applies.
 3. **Hallucination signals** — phrases such as *"I believe"*, *"probably"*, *"I think"* → rejected.
 4. **Medical content signals** — phrases such as *"diagnosis"*, *"prescri"*, *"treatment plan"* → rejected.
-5. **Source memory IDs** — at least one approved memory ID must accompany a factual response.
+5. **Source memory IDs** — at least one shared memory ID must accompany a factual response.
 
 The validator is stateless and re-usable across all features. It does not query the database.
 

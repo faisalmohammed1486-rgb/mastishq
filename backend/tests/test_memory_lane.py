@@ -81,6 +81,12 @@ def test_timeline_ordering_grouping_approximate_unknown_dates_and_filters(
         },
     )
     assert m1.status_code == 201
+    verify_response = client.post(
+        f"/api/v1/patients/{patient_id}/memories/{m1.json()['id']}/verify",
+        headers=headers,
+        json={"verification_status": "verified"},
+    )
+    assert verify_response.status_code == 404
 
     # 2) Approximate year-only memory (1992)
     m2 = client.post(
@@ -174,7 +180,7 @@ def test_photograph_upload_metadata_and_linking_to_existing_memory(
     upload_resp = client.post(
         f"/api/v1/patients/{patient_id}/photographs",
         headers=headers,
-        files={"file": ("diwali.jpg", jpg_bytes, "image/jpeg")},
+        files={"file": ("diwali\u202fphoto.jpg", jpg_bytes, "image/jpeg")},
         data={
             "caption": "Ananya holding a diya",
             "description": "Evening celebration at home",
@@ -204,6 +210,7 @@ def test_photograph_upload_metadata_and_linking_to_existing_memory(
     )
     assert dl_resp.status_code == 200
     assert dl_resp.content == jpg_bytes
+    assert "filename*=UTF-8''diwali%E2%80%AFphoto.jpg" in dl_resp.headers["content-disposition"]
 
 
 def test_grounded_groq_narration_fallback_and_consent_enforcement(tmp_path: Path) -> None:

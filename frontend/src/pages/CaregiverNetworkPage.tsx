@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
-  CheckCircle2,
   Clock,
   FilePlus2,
   History,
@@ -13,19 +12,16 @@ import {
   UserCheck,
   UserX,
   Users,
-  XCircle,
 } from "lucide-react";
 import { AuthorizedImage } from "../components/AuthorizedImage";
 import { useAuth } from "../context/AuthContext";
 import {
   acceptInvitation,
-  beginContributionReview,
   createContribution,
   createPatientInvitation,
   fetchCaregiverDashboard,
   listMyInvitations,
   rejectInvitation,
-  reviewContribution,
   revokeCaregiverAccess,
   revokePatientInvitation,
   submitContribution,
@@ -42,7 +38,7 @@ import type {
   PermissionLevel,
 } from "../types/api";
 
-type QueueTab = "pending" | "draft" | "approved" | "rejected";
+type QueueTab = "draft" | "published";
 
 type PendingContributionMedia = {
   patientId: string;
@@ -116,11 +112,10 @@ export function CaregiverNetworkPage() {
   const [dashboard, setDashboard] = useState<CaregiverDashboard | null>(null);
   const [myInvites, setMyInvites] = useState<CaregiverInvitation[]>([]);
   const [categories, setCategories] = useState<MemoryCategory[]>([]);
-  const [queueTab, setQueueTab] = useState<QueueTab>("pending");
+  const [queueTab, setQueueTab] = useState<QueueTab>("published");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [reviewFeedback, setReviewFeedback] = useState<{ kind: "success" | "error"; message: string } | null>(null);
 
   // Invitation form state
   const [inviteEmail, setInviteEmail] = useState("");
@@ -145,9 +140,6 @@ export function CaregiverNetworkPage() {
   const photoInputRef = useRef<HTMLInputElement>(null);
   const voiceInputRef = useRef<HTMLInputElement>(null);
   const [submitting, setSubmitting] = useState(false);
-
-  // Per-item review note state
-  const [reviewNotesById, setReviewNotesById] = useState<Record<string, string>>({});
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -324,7 +316,7 @@ export function CaregiverNetworkPage() {
       }
 
       if (uploadErrors.length > 0) {
-        setQueueTab(upload.submitImmediately ? "pending" : "draft");
+        setQueueTab(upload.submitImmediately ? "published" : "draft");
         await loadAll();
         setNotice("The contribution was created. Retry the failed file upload below; successful files will not be uploaded twice.");
         setError(uploadErrors.join(" "));
@@ -344,10 +336,10 @@ export function CaregiverNetworkPage() {
       setVoiceTranscript("");
       if (photoInputRef.current) photoInputRef.current.value = "";
       if (voiceInputRef.current) voiceInputRef.current.value = "";
-      setQueueTab(upload.submitImmediately ? "pending" : "draft");
+      setQueueTab(upload.submitImmediately ? "published" : "draft");
       setNotice(
         upload.submitImmediately
-          ? "Contribution and selected files submitted for caregiver review."
+          ? "Contribution and selected files are now shared with the patient."
           : "Contribution and selected files saved as a draft.",
       );
       await loadAll();
@@ -358,65 +350,17 @@ export function CaregiverNetworkPage() {
     }
   };
 
-  const canReviewContributions = Boolean(
-    user?.role === "administrator" ||
-      (dashboard &&
-        activePatient &&
-        dashboard.patient_id === activePatient.id &&
-        dashboard.caregivers.some(
-          (relationship) =>
-            relationship.caregiver_user_id === user?.id &&
-            relationship.status === "active" &&
-            relationship.permission_level !== "viewer",
-        )),
-  );
-
-  const handleStageAction = async (
-    item: ContributionItem,
-    action: "submit" | "begin_review" | "approve" | "reject",
-  ) => {
+  const handlePublishDraft = async (item: ContributionItem) => {
     if (!activePatient) return;
-    if (action !== "submit" && !canReviewContributions) {
-      const message = "Only an active caregiver can review contributions.";
-      setError(message);
-      setReviewFeedback({ kind: "error", message });
-      return;
-    }
     setError(null);
     setNotice(null);
-    setReviewFeedback(null);
-    const noteText = reviewNotesById[item.id]?.trim() || null;
     try {
-      if (action === "submit") {
-        await submitContribution(activePatient.id, item.id);
-      } else if (action === "begin_review") {
-        await beginContributionReview(activePatient.id, item.id);
-      } else if (action === "approve") {
-        await reviewContribution(activePatient.id, item.id, {
-          decision: "approved",
-          review_notes: noteText,
-        });
-      } else {
-        await reviewContribution(activePatient.id, item.id, {
-          decision: "rejected",
-          review_notes: noteText,
-          rejection_reason: noteText || "Rejected during caregiver review",
-        });
-      }
-      const successMessage =
-        action === "submit"
-          ? `Submitted "${item.title}" for caregiver review.`
-          : action === "begin_review"
-            ? `Marked "${item.title}" as Pending Review.`
-            : action === "approve"
-              ? `Approved "${item.title}" for Memory Lane & AI Companion.`
-              : `Rejected "${item.title}".`;
-      setReviewFeedback({ kind: "success", message: successMessage });
+      await submitContribution(activePatient.id, item.id);
+      setQueueTab("published");
+      setNotice(`"${item.title}" is now shared with the patient.`);
       await loadAll();
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Failed to update contribution workflow.";
-      setError(message);
-      setReviewFeedback({ kind: "error", message });
+      setError(err instanceof Error ? err.message : "Could not share this memory.");
     }
   };
 
@@ -453,12 +397,8 @@ export function CaregiverNetworkPage() {
 
   const activeQueueItems: ContributionItem[] = dashboard
     ? queueTab === "draft"
-      ? dashboard.draft_submissions
-      : queueTab === "approved"
-        ? dashboard.approved_submissions
-        : queueTab === "rejected"
-          ? dashboard.rejected_submissions
-          : dashboard.pending_submissions
+      ? [...dashboard.draft_submissions, ...dashboard.rejected_submissions]
+      : dashboard.approved_submissions
     : [];
 
   return (
@@ -471,12 +411,12 @@ export function CaregiverNetworkPage() {
             </p>
             <h2 className="mt-1 text-2xl font-bold text-white sm:text-3xl">
               {activePatient
-                ? `${activePatient.display_name} — Family Contributions & Review`
+                ? `${activePatient.display_name} — Family Contributions`
                 : "Caregiver Network & Pending Invitations"}
             </h2>
             <p className="mt-1 text-sm text-slate-300">
-              Draft → Submitted → Pending Review → Approved / Rejected. Only approved memories reach
-              patient AI conversations.
+              Drafts stay private. Sharing publishes the memory and its attached media directly to
+              the patient.
             </p>
           </div>
           <button
@@ -558,7 +498,7 @@ export function CaregiverNetworkPage() {
         <section className="rounded-3xl border border-navy-700/80 bg-navy-850/90 p-8 text-center text-slate-300">
           {user?.role === "patient"
             ? "Caregiver contribution management is only available in Caregiver Mode."
-            : "Select an active patient on the Patients tab to contribute memories and review submissions."}
+            : "Select an active patient on the Patients tab to contribute memories."}
         </section>
       ) : (
         <>
@@ -743,25 +683,29 @@ export function CaregiverNetworkPage() {
                     className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-violet-500 px-5 py-2.5 text-sm font-semibold text-white hover:bg-violet-400 disabled:opacity-50"
                   >
                     <Send className="h-4 w-4" aria-hidden="true" />
-                    <span>Submit for Review</span>
+                    <span>Share with Patient</span>
                   </button>
                 </>
               )}
             </div>
           </section>
 
-          {/* Submissions & Review Workflow Queues */}
+          {/* Drafts and published memories */}
           {dashboard && (
             <section className="rounded-3xl border border-navy-700/80 bg-navy-900/80 p-6">
               <div className="flex flex-wrap items-center justify-between gap-4">
-                <h3 className="text-xl font-bold text-white">Contribution Review Queues</h3>
+                <h3 className="text-xl font-bold text-white">Saved & Shared Memories</h3>
                 <div className="flex flex-wrap gap-2">
                   {(
                     [
-                      { id: "pending", label: `Pending (${dashboard.pending_submissions.length})` },
-                      { id: "draft", label: `Drafts (${dashboard.draft_submissions.length})` },
-                      { id: "approved", label: `Approved (${dashboard.approved_submissions.length})` },
-                      { id: "rejected", label: `Rejected (${dashboard.rejected_submissions.length})` },
+                      {
+                        id: "draft",
+                        label: `Private (${dashboard.draft_submissions.length + dashboard.rejected_submissions.length})`,
+                      },
+                      {
+                        id: "published",
+                        label: `Shared (${dashboard.approved_submissions.length})`,
+                      },
                     ] as Array<{ id: QueueTab; label: string }>
                   ).map((tab) => (
                     <button
@@ -780,19 +724,6 @@ export function CaregiverNetworkPage() {
                 </div>
               </div>
 
-              {reviewFeedback && (
-                <p
-                  role={reviewFeedback.kind === "error" ? "alert" : "status"}
-                  className={`mt-4 rounded-xl border px-4 py-3 text-sm ${
-                    reviewFeedback.kind === "error"
-                      ? "border-rose-500/30 bg-rose-950/30 text-rose-200"
-                      : "border-emerald-500/30 bg-emerald-950/30 text-emerald-200"
-                  }`}
-                >
-                  {reviewFeedback.message}
-                </p>
-              )}
-
               <div className="mt-5 space-y-4">
                 {activeQueueItems.length === 0 ? (
                   <p className="rounded-2xl border border-navy-800 bg-navy-950/60 p-6 text-center text-sm text-slate-400">
@@ -809,7 +740,11 @@ export function CaregiverNetworkPage() {
                           <div className="flex flex-wrap items-center gap-2">
                             <h4 className="text-lg font-bold text-white">{item.title}</h4>
                             <span className="rounded-full bg-violet-500/20 px-2.5 py-0.5 text-xs font-semibold text-violet-200">
-                              {item.workflow_stage.replace("_", " ")}
+                              {item.workflow_stage === "approved"
+                                ? "Shared with patient"
+                                : item.workflow_stage === "draft"
+                                  ? "Draft"
+                                  : "Not shared"}
                             </span>
                             <span className="rounded-full bg-navy-800 px-2.5 py-0.5 text-xs text-slate-300">
                               {item.category_name}
@@ -822,19 +757,11 @@ export function CaregiverNetworkPage() {
                             </strong>
                             {item.submitted_at &&
                               ` · Submitted ${new Date(item.submitted_at).toLocaleString()}`}
-                            {item.reviewed_by_name &&
-                              ` · Reviewed by ${item.reviewed_by_name}`}
                           </p>
                         </div>
                       </div>
 
                       <p className="text-sm leading-relaxed text-slate-200">{item.description}</p>
-
-                      {item.rejection_reason && (
-                        <p className="rounded-xl border border-rose-500/30 bg-rose-950/30 px-3 py-2 text-xs text-rose-200">
-                          Rejection reason: {item.rejection_reason}
-                        </p>
-                      )}
 
                       {item.images.length > 0 && (
                         <div className="grid gap-3 sm:grid-cols-3">
@@ -869,65 +796,12 @@ export function CaregiverNetworkPage() {
                         <div className="pt-2">
                           <button
                             type="button"
-                            onClick={() => void handleStageAction(item, "submit")}
+                            onClick={() => void handlePublishDraft(item)}
                             className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-violet-500 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-400"
                           >
                             <Send className="h-4 w-4" aria-hidden="true" />
-                            <span>Submit for Review</span>
+                            <span>Share with Patient</span>
                           </button>
-                        </div>
-                      )}
-
-                      {(item.workflow_stage === "submitted" ||
-                        item.workflow_stage === "pending_review") && (
-                        <div className="pt-2">
-                          {canReviewContributions && item.contributor_id !== user?.id ? (
-                            <div className="flex flex-wrap items-center gap-2">
-                              <input
-                                type="text"
-                                value={reviewNotesById[item.id] || ""}
-                                onChange={(e) =>
-                                  setReviewNotesById((prev) => ({
-                                    ...prev,
-                                    [item.id]: e.target.value,
-                                  }))
-                                }
-                                placeholder="Optional review note or rejection reason"
-                                className="min-h-10 flex-1 rounded-xl border border-navy-700 bg-navy-900 px-3 py-1.5 text-sm text-white"
-                              />
-                              {item.workflow_stage === "submitted" && (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleStageAction(item, "begin_review")}
-                                  className="min-h-10 rounded-xl border border-amber-400/40 bg-amber-500/15 px-3.5 py-2 text-xs font-semibold text-amber-100 hover:bg-amber-500/30"
-                                >
-                                  Mark Pending Review
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => void handleStageAction(item, "approve")}
-                                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-500"
-                              >
-                                <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                                <span>Approve</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleStageAction(item, "reject")}
-                                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-500"
-                              >
-                                <XCircle className="h-4 w-4" aria-hidden="true" />
-                                <span>Reject</span>
-                              </button>
-                            </div>
-                          ) : (
-                            <p className="rounded-xl border border-navy-800 bg-navy-900/70 px-3 py-2 text-sm text-slate-300">
-                              {item.contributor_id === user?.id
-                                ? "You cannot review your own contribution. Another caregiver can review it."
-                                : "Waiting for an active caregiver to review this contribution."}
-                            </p>
-                          )}
                         </div>
                       )}
                     </article>

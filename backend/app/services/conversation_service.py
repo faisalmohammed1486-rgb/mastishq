@@ -399,7 +399,7 @@ class MemoryConversationService:
         # Step 3b: Understand question & resolve follow-up context within same patient session
         rewritten_query = self._build_search_query(cleaned_question, recent_turns)
 
-        # Steps 4, 5 & 6: Retrieve approved memories strictly filtered by patient & permissions
+        # Steps 4, 5 & 6: Retrieve patient-shared memories with consent and access filters.
         search_result = self._retrieval.search(
             user=user,
             patient_id=patient_id,

@@ -38,7 +38,6 @@ from app.schemas.contribution import (
     CaregiverInvitationRead,
     ContributionCreate,
     ContributionRead,
-    ContributionReviewRequest,
     ContributionUpdate,
     VoiceContributionRead,
 )
@@ -59,7 +58,7 @@ def _as_utc(dt: datetime) -> datetime:
 
 
 class CaregiverContributionService:
-    """Manages multi-caregiver invitations, contribution lifecycle, review, and voice notes."""
+    """Manages caregiver invitations, draft/published memories, and voice notes."""
 
     def __init__(
         self,
@@ -411,7 +410,7 @@ class CaregiverContributionService:
         )
 
     # ------------------------------------------------------------------
-    # Contributions & Draft -> Submitted -> Pending Review -> Approved / Rejected
+    # Contributions: private Drafts or immediately shared memories
     # ------------------------------------------------------------------
 
     def list_contributions(
@@ -421,7 +420,7 @@ class CaregiverContributionService:
         patient_id: UUID,
         stage: ContributionStage | None = None,
     ) -> list[ContributionRead]:
-        """List caregiver memory contributions for a patient (patients only see approved)."""
+        """List shared memories for patients and all memories for authorized caregivers."""
         ctx = self._authz.resolve_patient_access(
             user=user, patient_id=patient_id, requirement="view"
         )
@@ -439,9 +438,11 @@ class CaregiverContributionService:
         )
         if ctx.is_patient_owner:
             stmt = stmt.where(
-                Memory.workflow_stage == ContributionStage.APPROVED.value,
-                Memory.verification_status == VerificationStatus.VERIFIED.value,
                 Memory.consent_status == ConsentStatus.GRANTED.value,
+                Memory.workflow_stage.not_in(
+                    [ContributionStage.DRAFT.value, ContributionStage.REJECTED.value]
+                ),
+                Memory.verification_status != VerificationStatus.REJECTED.value,
             )
         elif stage is not None:
             stmt = stmt.where(Memory.workflow_stage == stage.value)
@@ -457,7 +458,7 @@ class CaregiverContributionService:
         patient_id: UUID,
         payload: ContributionCreate,
     ) -> ContributionRead:
-        """Create a family contribution starting in Draft (or Submitted when requested)."""
+        """Create a family contribution starting as a draft or shared immediately."""
         self._authz.resolve_patient_access(
             user=user, patient_id=patient_id, requirement="manage_memories"
         )
@@ -474,9 +475,14 @@ class CaregiverContributionService:
 
         now = datetime.now(UTC)
         stage = (
-            ContributionStage.SUBMITTED.value
+            ContributionStage.APPROVED.value
             if payload.submit_immediately
             else ContributionStage.DRAFT.value
+        )
+        verification = (
+            VerificationStatus.VERIFIED.value
+            if payload.submit_immediately
+            else VerificationStatus.PENDING.value
         )
 
         memory = Memory(
@@ -493,10 +499,11 @@ class CaregiverContributionService:
             ),
             event_group=payload.event_group.strip() if payload.event_group else None,
             related_people_names=[n.strip() for n in payload.related_people_names if n.strip()],
-            verification_status=VerificationStatus.PENDING.value,
+            verification_status=verification,
             workflow_stage=stage,
             submitted_by_user_id=user.id if payload.submit_immediately else None,
             submitted_at=now if payload.submit_immediately else None,
+            verified_at=now if payload.submit_immediately else None,
             consent_status=ConsentStatus.GRANTED.value,
             sync_status=SyncStatus.DELETED.value,
         )
@@ -519,6 +526,9 @@ class CaregiverContributionService:
         )
         self._db.commit()
         loaded = self._load_contribution(patient_id, memory.id)
+        if payload.submit_immediately:
+            self._sync_memory_index(loaded)
+            loaded = self._load_contribution(patient_id, memory.id)
         return self._to_contribution_read(loaded, self._load_reviewer_names([loaded]))
 
     def update_contribution(
@@ -534,7 +544,7 @@ class CaregiverContributionService:
             user=user, patient_id=patient_id, requirement="manage_memories"
         )
         memory = self._load_contribution(patient_id, memory_id)
-        if not ctx.can_verify_memories and memory.contributor_id != user.id:
+        if not ctx.can_manage_other_memories and memory.contributor_id != user.id:
             raise AppError(
                 message="You can only edit your own memory contributions.",
                 code="forbidden_contribution_edit",
@@ -545,7 +555,10 @@ class CaregiverContributionService:
             ContributionStage.REJECTED.value,
         }:
             raise AppError(
-                message="Only draft or rejected contributions can be edited before review.",
+                message=(
+                    "Only private draft or legacy rejected contributions can be edited "
+                    "before sharing."
+                ),
                 code="contribution_locked_for_review",
                 status_code=status.HTTP_409_CONFLICT,
             )
@@ -608,12 +621,12 @@ class CaregiverContributionService:
         patient_id: UUID,
         memory_id: UUID,
     ) -> ContributionRead:
-        """Transition a contribution from Draft (or Rejected) -> Submitted."""
+        """Publish a draft directly to the patient."""
         ctx = self._authz.resolve_patient_access(
             user=user, patient_id=patient_id, requirement="manage_memories"
         )
         memory = self._load_contribution(patient_id, memory_id)
-        if not ctx.can_verify_memories and memory.contributor_id != user.id:
+        if not ctx.can_manage_other_memories and memory.contributor_id != user.id:
             raise AppError(
                 message="You can only submit your own memory contributions.",
                 code="forbidden_contribution_submit",
@@ -632,10 +645,11 @@ class CaregiverContributionService:
             )
 
         previous_stage = memory.workflow_stage
-        memory.workflow_stage = ContributionStage.SUBMITTED.value
-        memory.verification_status = VerificationStatus.PENDING.value
+        memory.workflow_stage = ContributionStage.APPROVED.value
+        memory.verification_status = VerificationStatus.VERIFIED.value
         memory.submitted_by_user_id = user.id
         memory.submitted_at = datetime.now(UTC)
+        memory.verified_at = memory.submitted_at
         memory.rejection_reason = None
         self._db.add(memory)
         self._audit.record(
@@ -648,129 +662,6 @@ class CaregiverContributionService:
             commit=False,
         )
         self._db.commit()
-        loaded = self._load_contribution(patient_id, memory.id)
-        return self._to_contribution_read(loaded, self._load_reviewer_names([loaded]))
-
-    def begin_review(
-        self,
-        *,
-        user: User,
-        patient_id: UUID,
-        memory_id: UUID,
-    ) -> ContributionRead:
-        """Transition Submitted -> Pending Review for an eligible caregiver."""
-        self._authz.resolve_patient_access(
-            user=user, patient_id=patient_id, requirement="review_contributions"
-        )
-        memory = self._load_contribution(patient_id, memory_id)
-        if memory.contributor_id == user.id:
-            raise AppError(
-                message="You cannot review your own contribution.",
-                code="cannot_review_own_contribution",
-                status_code=status.HTTP_403_FORBIDDEN,
-            )
-        if memory.workflow_stage != ContributionStage.SUBMITTED.value:
-            raise AppError(
-                message="Only submitted contributions can be moved to Pending Review.",
-                code="invalid_workflow_transition",
-                status_code=status.HTTP_409_CONFLICT,
-            )
-        memory.workflow_stage = ContributionStage.PENDING_REVIEW.value
-        memory.reviewed_by_user_id = user.id
-        memory.reviewed_at = datetime.now(UTC)
-        self._db.add(memory)
-        self._audit.record(
-            action="contribution.begin_review",
-            resource_type="memory",
-            actor_user_id=user.id,
-            patient_id=patient_id,
-            resource_id=memory.id,
-            details={"from_stage": "submitted", "to_stage": "pending_review"},
-            commit=False,
-        )
-        self._db.commit()
-        loaded = self._load_contribution(patient_id, memory.id)
-        return self._to_contribution_read(loaded, self._load_reviewer_names([loaded]))
-
-    def review_contribution(
-        self,
-        *,
-        user: User,
-        patient_id: UUID,
-        memory_id: UUID,
-        payload: ContributionReviewRequest,
-    ) -> ContributionRead:
-        """Review a submitted/pending contribution as an eligible caregiver."""
-        self._authz.resolve_patient_access(
-            user=user, patient_id=patient_id, requirement="review_contributions"
-        )
-        memory = self._load_contribution(patient_id, memory_id)
-        if memory.contributor_id == user.id:
-            raise AppError(
-                message="You cannot review your own contribution.",
-                code="cannot_review_own_contribution",
-                status_code=status.HTTP_403_FORBIDDEN,
-            )
-        if memory.workflow_stage not in {
-            ContributionStage.SUBMITTED.value,
-            ContributionStage.PENDING_REVIEW.value,
-        }:
-            raise AppError(
-                message=(
-                    "Contributions must be submitted before review "
-                    f"(current stage: '{memory.workflow_stage}')."
-                ),
-                code="invalid_workflow_transition",
-                status_code=status.HTTP_409_CONFLICT,
-            )
-
-        previous_stage = memory.workflow_stage
-        now = datetime.now(UTC)
-        memory.reviewed_by_user_id = user.id
-        memory.reviewed_at = now
-        if payload.review_notes is not None:
-            memory.review_notes = payload.review_notes.strip() or None
-
-        if payload.decision == ContributionStage.PENDING_REVIEW.value:
-            memory.workflow_stage = ContributionStage.PENDING_REVIEW.value
-            memory.verification_status = VerificationStatus.PENDING.value
-            audit_action = "contribution.pending_review"
-        elif payload.decision == ContributionStage.APPROVED.value:
-            memory.workflow_stage = ContributionStage.APPROVED.value
-            memory.verification_status = VerificationStatus.VERIFIED.value
-            memory.verified_by_user_id = user.id
-            memory.verified_at = now
-            memory.rejection_reason = None
-            audit_action = "contribution.approve"
-        else:
-            memory.workflow_stage = ContributionStage.REJECTED.value
-            memory.verification_status = VerificationStatus.REJECTED.value
-            memory.verified_by_user_id = user.id
-            memory.verified_at = now
-            memory.rejection_reason = (
-                payload.rejection_reason.strip()
-                if payload.rejection_reason
-                else (payload.review_notes.strip() if payload.review_notes else None)
-            )
-            audit_action = "contribution.reject"
-
-        self._db.add(memory)
-        self._audit.record(
-            action=audit_action,
-            resource_type="memory",
-            actor_user_id=user.id,
-            patient_id=patient_id,
-            resource_id=memory.id,
-            details={
-                "from_stage": previous_stage,
-                "to_stage": memory.workflow_stage,
-                "review_notes": memory.review_notes,
-                "rejection_reason": memory.rejection_reason,
-            },
-            commit=False,
-        )
-        self._db.commit()
-
         loaded = self._load_contribution(patient_id, memory.id)
         self._sync_memory_index(loaded)
         loaded = self._load_contribution(patient_id, memory.id)
@@ -866,11 +757,13 @@ class CaregiverContributionService:
         if ctx.is_patient_owner and voice.memory_id is not None:
             mem = self._load_contribution(patient_id, voice.memory_id)
             if (
-                mem.workflow_stage != ContributionStage.APPROVED.value
-                or mem.verification_status != VerificationStatus.VERIFIED.value
+                mem.workflow_stage
+                in {ContributionStage.DRAFT.value, ContributionStage.REJECTED.value}
+                or mem.verification_status == VerificationStatus.REJECTED.value
+                or mem.consent_status != ConsentStatus.GRANTED.value
             ):
                 raise AppError(
-                    message="Voice message linked to an unapproved memory cannot be played yet.",
+                    message="Voice message linked to an unshared memory cannot be played yet.",
                     code="voice_not_accessible",
                     status_code=status.HTTP_403_FORBIDDEN,
                 )
@@ -1079,8 +972,9 @@ class CaregiverContributionService:
         should_index = (
             semantic_allowed
             and memory.consent_status == ConsentStatus.GRANTED.value
-            and memory.verification_status == VerificationStatus.VERIFIED.value
-            and memory.workflow_stage == ContributionStage.APPROVED.value
+            and memory.verification_status != VerificationStatus.REJECTED.value
+            and memory.workflow_stage
+            not in {ContributionStage.DRAFT.value, ContributionStage.REJECTED.value}
         )
         if should_index:
             if self._qdrant.upsert_memory(memory):

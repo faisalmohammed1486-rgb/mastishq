@@ -25,9 +25,9 @@ import {
   listPeople,
   recognizeCameraFrame,
   updatePersonEnrollmentConsent,
-  verifyPerson,
 } from "../services/people";
 import type { ConsentRecord, PersonProfile, RecognitionResponse } from "../types/api";
+import { canManagePatientConsents } from "../utils/patientPermissions";
 
 export function PeopleMemoryPage() {
   const { user, activePatient } = useAuth();
@@ -38,7 +38,6 @@ export function PeopleMemoryPage() {
   const [speechNotice, setSpeechNotice] = useState<string | null>(null);
   const [canManageFamily, setCanManageFamily] = useState(false);
   const [canManageEnrollmentConsent, setCanManageEnrollmentConsent] = useState(false);
-  const [canVerifyPeople, setCanVerifyPeople] = useState(false);
 
   // Add family member form
   const [fullName, setFullName] = useState("");
@@ -78,20 +77,13 @@ export function PeopleMemoryPage() {
       const relationship = caregivers.find(
         (caregiver) => caregiver.caregiver_user_id === user?.id && caregiver.status === "active",
       );
-      const isPrimary = relationship?.permission_level === "primary";
       setCanManageFamily(
         isAdministrator ||
           (relationship?.can_manage_memories === true &&
             (relationship.permission_level === "primary" ||
               relationship.permission_level === "contributor")),
       );
-      setCanManageEnrollmentConsent(
-        isAdministrator ||
-          user?.role === "patient" ||
-          isPrimary ||
-          relationship?.can_manage_consents === true,
-      );
-      setCanVerifyPeople(isAdministrator || isPrimary);
+      setCanManageEnrollmentConsent(canManagePatientConsents(user, activePatient, caregivers));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to load People Memory.");
     } finally {
@@ -286,17 +278,6 @@ export function PeopleMemoryPage() {
     }
   };
 
-  const handleVerifyPerson = async (personId: string) => {
-    if (!activePatient || !canVerifyPeople) return;
-    setError(null);
-    try {
-      await verifyPerson(activePatient.id, personId, "verified");
-      await loadDirectory();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to verify person.");
-    }
-  };
-
   const handleEnrollFiles = async (personId: string, event: ChangeEvent<HTMLInputElement>) => {
     if (!activePatient || !canManageFamily) return;
     const fileList = event.target.files;
@@ -329,7 +310,11 @@ export function PeopleMemoryPage() {
     setError(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
+        video: {
+          facingMode: { ideal: "environment" },
+          width: { ideal: 640 },
+          height: { ideal: 480 },
+        },
       });
       streamRef.current = stream;
       if (videoRef.current) {
@@ -418,7 +403,7 @@ export function PeopleMemoryPage() {
             <span className="text-xs text-slate-400">Frames are not stored</span>
           </div>
           <p className="text-sm text-slate-300">
-            While the camera is on, it checks for a verified familiar person every few seconds and
+            While the camera is on, it checks for a consented, enrolled familiar person every few seconds and
             speaks their name and relationship once. Unknown or uncertain faces are not announced.
           </p>
 
@@ -477,8 +462,8 @@ export function PeopleMemoryPage() {
               </div>
             ) : !recognitionResult ? (
               <div className="rounded-2xl border border-navy-700 bg-navy-900/70 p-6 text-sm text-slate-300">
-                Ready. Capture a camera snapshot or upload a photo to check against verified
-                enrolled family members.
+                Ready. The rear-facing camera checks for consented family members with enrolled
+                face photos when your device has one.
               </div>
             ) : recognitionResult.status === "recognized" && recognitionResult.person ? (
               <div className="space-y-4 rounded-2xl border border-emerald-400/40 bg-emerald-500/10 p-5">
@@ -537,6 +522,20 @@ export function PeopleMemoryPage() {
                   </span>
                 </div>
                 <p className="text-base text-white">{recognitionResult.introduction}</p>
+                {recognitionResult.status === "unknown" &&
+                  recognitionResult.confidence === null && (
+                    <p className="text-sm text-slate-300">
+                      Check the family directory: that person needs individual biometric consent
+                      and at least one enrolled face photo. A photo saved only as a memory is not
+                      enrolled automatically.
+                    </p>
+                  )}
+                {recognitionResult.confidence !== null && (
+                  <p className="text-xs text-slate-400">
+                    Best similarity: {recognitionResult.confidence.toFixed(2)} (threshold{" "}
+                    {recognitionResult.threshold_used})
+                  </p>
+                )}
                 {recognitionResult.quality.issues.length > 0 && (
                   <p className="text-xs text-slate-300">
                     Quality notes: {recognitionResult.quality.issues.join(", ")}
@@ -603,9 +602,9 @@ export function PeopleMemoryPage() {
             </div>
           </form>
           <p className="text-sm text-slate-300">
-            Add the person and their relationship, then upload clear photos. The patient or a
-            primary caregiver must grant enrollment consent, and a primary caregiver must verify
-            the profile before the patient camera can introduce them.
+            Add the person and relationship, grant their individual biometric consent, then enroll
+            clear face photos. A photo saved only to Memory Lane must be explicitly enrolled before
+            recognition can use it.
           </p>
           </>
         )}
@@ -629,13 +628,21 @@ export function PeopleMemoryPage() {
                     </div>
                     <div className="flex flex-wrap gap-1.5 text-xs">
                       <span
-                        className={`rounded-full px-2.5 py-0.5 font-medium capitalize ${
-                          person.verification_status === "verified"
+                        className={`rounded-full px-2.5 py-0.5 font-medium ${
+                          faceConsentGranted &&
+                          person.enrollment_consent_status === "granted" &&
+                          person.embedding_count > 0
                             ? "bg-emerald-500/20 text-emerald-200"
                             : "bg-amber-500/20 text-amber-200"
                         }`}
                       >
-                        {person.verification_status}
+                        {faceConsentGranted &&
+                        person.enrollment_consent_status === "granted" &&
+                        person.embedding_count > 0
+                          ? "Recognition ready"
+                          : person.embedding_count > 0
+                            ? "Consent needed"
+                            : "Photo needed"}
                       </span>
                       <span className="rounded-full bg-navy-800 px-2.5 py-0.5 text-slate-200">
                         Consent: {person.enrollment_consent_status}
@@ -676,16 +683,6 @@ export function PeopleMemoryPage() {
                         {person.enrollment_consent_status === "granted"
                           ? "Revoke Consent"
                           : "Grant Consent"}
-                      </button>
-                    )}
-
-                    {canVerifyPeople && person.verification_status !== "verified" && (
-                      <button
-                        type="button"
-                        onClick={() => void handleVerifyPerson(person.id)}
-                        className="min-h-10 rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3 text-xs font-semibold text-emerald-100"
-                      >
-                        Verify
                       </button>
                     )}
 

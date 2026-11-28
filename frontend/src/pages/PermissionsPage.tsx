@@ -16,9 +16,13 @@ import type {
   ConsentStatus,
   PermissionLevel,
 } from "../types/api";
+import {
+  canManagePatientCaregivers,
+  canManagePatientConsents,
+} from "../utils/patientPermissions";
 
 export function PermissionsPage() {
-  const { activePatient } = useAuth();
+  const { user, activePatient } = useAuth();
   const [caregivers, setCaregivers] = useState<CaregiverRelationship[]>([]);
   const [consents, setConsents] = useState<ConsentRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
@@ -30,7 +34,7 @@ export function PermissionsPage() {
   const [relationshipLabel, setRelationshipLabel] = useState("Family Contributor");
   const [permissionLevel, setPermissionLevel] = useState<PermissionLevel>("contributor");
   const [canManageMemories, setCanManageMemories] = useState(true);
-  const [canManageConsents, setCanManageConsents] = useState(false);
+  const [grantConsentManagement, setGrantConsentManagement] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const loadGovernance = useCallback(async () => {
@@ -65,6 +69,9 @@ export function PermissionsPage() {
     );
   }
 
+  const canManageConsentSettings = canManagePatientConsents(user, activePatient, caregivers);
+  const canManageCaregivers = canManagePatientCaregivers(user, caregivers);
+
   const handleAssignCaregiver = async (event: FormEvent) => {
     event.preventDefault();
     setSubmitting(true);
@@ -75,7 +82,7 @@ export function PermissionsPage() {
         relationship_label: relationshipLabel,
         permission_level: permissionLevel,
         can_manage_memories: canManageMemories,
-        can_manage_consents: canManageConsents,
+        can_manage_consents: grantConsentManagement,
       });
       setEmail("");
       await loadGovernance();
@@ -128,7 +135,7 @@ export function PermissionsPage() {
               Caregiver Permissions — {activePatient.display_name}
             </h2>
             <p className="text-xs text-slate-300">
-              Authorize family contributors and control who can verify memories or manage consents.
+              Manage caregiver access and privacy consents. Shared memories do not require approval.
             </p>
           </div>
         </div>
@@ -162,89 +169,97 @@ export function PermissionsPage() {
                 >
                   {rel.status}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => void handleToggleRelationshipStatus(rel)}
-                  className="min-h-10 rounded-xl border border-navy-700 bg-navy-950 px-3.5 text-xs font-semibold text-slate-200 hover:border-violet-400"
-                >
-                  {rel.status === "active" ? "Revoke Access" : "Restore Access"}
-                </button>
+                {canManageCaregivers && (
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleRelationshipStatus(rel)}
+                    className="min-h-10 rounded-xl border border-navy-700 bg-navy-950 px-3.5 text-xs font-semibold text-slate-200 hover:border-violet-400"
+                  >
+                    {rel.status === "active" ? "Revoke Access" : "Restore Access"}
+                  </button>
+                )}
               </div>
             </div>
           ))}
         </div>
 
-        <form
-          onSubmit={(e) => void handleAssignCaregiver(e)}
-          className="mt-6 grid gap-4 border-t border-navy-700/70 pt-6 sm:grid-cols-2"
-        >
-          <label className="block space-y-1.5">
-            <span className="text-sm font-medium text-slate-200">Caregiver Email</span>
-            <input
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="registered.caregiver@example.com"
-              className="min-h-11 w-full rounded-xl border border-navy-700 bg-navy-950 px-4 text-sm text-white focus:border-violet-400 focus:outline-none"
-            />
-          </label>
-
-          <label className="block space-y-1.5">
-            <span className="text-sm font-medium text-slate-200">Relationship Label</span>
-            <input
-              type="text"
-              required
-              value={relationshipLabel}
-              onChange={(e) => setRelationshipLabel(e.target.value)}
-              className="min-h-11 w-full rounded-xl border border-navy-700 bg-navy-950 px-4 text-sm text-white focus:border-violet-400 focus:outline-none"
-            />
-          </label>
-
-          <label className="block space-y-1.5">
-            <span className="text-sm font-medium text-slate-200">Permission Tier</span>
-            <select
-              value={permissionLevel}
-              onChange={(e) => setPermissionLevel(e.target.value as PermissionLevel)}
-              className="min-h-11 w-full rounded-xl border border-navy-700 bg-navy-950 px-3 text-sm text-white focus:border-violet-400 focus:outline-none"
-            >
-              <option value="primary">Primary Caregiver</option>
-              <option value="contributor">Contributor</option>
-              <option value="viewer">Viewer (Read Only)</option>
-            </select>
-          </label>
-
-          <div className="flex flex-wrap items-center gap-5 pt-5 text-sm text-slate-200">
-            <label className="inline-flex items-center gap-2">
+        {canManageCaregivers ? (
+          <form
+            onSubmit={(e) => void handleAssignCaregiver(e)}
+            className="mt-6 grid gap-4 border-t border-navy-700/70 pt-6 sm:grid-cols-2"
+          >
+            <label className="block space-y-1.5">
+              <span className="text-sm font-medium text-slate-200">Caregiver Email</span>
               <input
-                type="checkbox"
-                checked={canManageMemories}
-                onChange={(e) => setCanManageMemories(e.target.checked)}
-                className="h-4 w-4 accent-violet-500"
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="registered.caregiver@example.com"
+                className="min-h-11 w-full rounded-xl border border-navy-700 bg-navy-950 px-4 text-sm text-white focus:border-violet-400 focus:outline-none"
               />
-              Can manage memories
             </label>
-            <label className="inline-flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={canManageConsents}
-                onChange={(e) => setCanManageConsents(e.target.checked)}
-                className="h-4 w-4 accent-violet-500"
-              />
-              Can manage consents
-            </label>
-          </div>
 
-          <div className="sm:col-span-2">
-            <button
-              type="submit"
-              disabled={submitting || loading}
-              className="min-h-11 rounded-xl bg-violet-500 px-5 text-sm font-semibold text-white transition hover:bg-violet-400 disabled:opacity-60"
-            >
-              {submitting ? "Assigning..." : "Grant Caregiver Access"}
-            </button>
-          </div>
-        </form>
+            <label className="block space-y-1.5">
+              <span className="text-sm font-medium text-slate-200">Relationship Label</span>
+              <input
+                type="text"
+                required
+                value={relationshipLabel}
+                onChange={(e) => setRelationshipLabel(e.target.value)}
+                className="min-h-11 w-full rounded-xl border border-navy-700 bg-navy-950 px-4 text-sm text-white focus:border-violet-400 focus:outline-none"
+              />
+            </label>
+
+            <label className="block space-y-1.5">
+              <span className="text-sm font-medium text-slate-200">Permission Tier</span>
+              <select
+                value={permissionLevel}
+                onChange={(e) => setPermissionLevel(e.target.value as PermissionLevel)}
+                className="min-h-11 w-full rounded-xl border border-navy-700 bg-navy-950 px-3 text-sm text-white focus:border-violet-400 focus:outline-none"
+              >
+                <option value="primary">Primary Caregiver</option>
+                <option value="contributor">Contributor</option>
+                <option value="viewer">Viewer (Read Only)</option>
+              </select>
+            </label>
+
+            <div className="flex flex-wrap items-center gap-5 pt-5 text-sm text-slate-200">
+              <label className="inline-flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={canManageMemories}
+                  onChange={(e) => setCanManageMemories(e.target.checked)}
+                  className="h-4 w-4 accent-violet-500"
+                />
+                Can manage memories
+              </label>
+              <label className="inline-flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={grantConsentManagement}
+                  onChange={(e) => setGrantConsentManagement(e.target.checked)}
+                  className="h-4 w-4 accent-violet-500"
+                />
+                Can manage consents
+              </label>
+            </div>
+
+            <div className="sm:col-span-2">
+              <button
+                type="submit"
+                disabled={submitting || loading}
+                className="min-h-11 rounded-xl bg-violet-500 px-5 text-sm font-semibold text-white transition hover:bg-violet-400 disabled:opacity-60"
+              >
+                {submitting ? "Assigning..." : "Grant Caregiver Access"}
+              </button>
+            </div>
+          </form>
+        ) : (
+          <p className="mt-6 border-t border-navy-700/70 pt-6 text-sm text-slate-300">
+            Only a primary caregiver or administrator can add or revoke caregiver access.
+          </p>
+        )}
       </section>
 
       {/* Consent Controls */}
@@ -272,20 +287,28 @@ export function PermissionsPage() {
                 </p>
                 <p className="text-xs capitalize text-slate-300">Status: {consent.status}</p>
               </div>
-              <button
-                type="button"
-                onClick={() => void handleToggleConsent(consent)}
-                className={`min-h-10 rounded-xl px-4 text-xs font-semibold transition ${
-                  consent.status === "granted"
-                    ? "border border-emerald-400/40 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/30"
-                    : "border border-violet-400/40 bg-violet-500/20 text-violet-100 hover:bg-violet-500/30"
-                }`}
-              >
-                {consent.status === "granted" ? "Revoke" : "Grant"}
-              </button>
+              {canManageConsentSettings && (
+                <button
+                  type="button"
+                  onClick={() => void handleToggleConsent(consent)}
+                  className={`min-h-10 rounded-xl px-4 text-xs font-semibold transition ${
+                    consent.status === "granted"
+                      ? "border border-emerald-400/40 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/30"
+                      : "border border-violet-400/40 bg-violet-500/20 text-violet-100 hover:bg-violet-500/30"
+                  }`}
+                >
+                  {consent.status === "granted" ? "Revoke" : "Grant"}
+                </button>
+              )}
             </div>
           ))}
         </div>
+        {!canManageConsentSettings && (
+          <p className="mt-4 text-sm text-slate-300">
+            Consent changes are available to the patient, a primary caregiver, or a caregiver
+            explicitly granted consent-management permission.
+          </p>
+        )}
       </section>
 
       {/* Audit Log Activity */}

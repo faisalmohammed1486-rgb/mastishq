@@ -2,13 +2,11 @@ import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } fr
 import {
   BookHeart,
   Calendar,
-  CheckCircle2,
   ImagePlus,
   Search,
   Sparkles,
   Trash2,
   Users,
-  XCircle,
 } from "lucide-react";
 import { AuthorizedImage } from "../components/AuthorizedImage";
 import { useAuth } from "../context/AuthContext";
@@ -20,7 +18,6 @@ import {
   searchMemories,
   updateMemory,
   uploadMemoryImage,
-  verifyMemory,
 } from "../services/memories";
 import type { MemoryCategory, MemoryRecord, MemorySearchHit } from "../types/api";
 
@@ -160,16 +157,6 @@ export function MemoriesPage() {
       await loadInitial();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Image upload failed.");
-    }
-  };
-
-  const handleVerify = async (memoryId: string, status: "verified" | "rejected") => {
-    setError(null);
-    try {
-      await verifyMemory(activePatient.id, memoryId, status);
-      await loadInitial();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Verification update failed.");
     }
   };
 
@@ -443,15 +430,17 @@ export function MemoriesPage() {
                     </span>
                     <div className="flex items-center gap-2 text-xs">
                       <span
-                        className={`rounded-full px-2.5 py-0.5 font-medium capitalize ${
-                          memory.verification_status === "verified"
-                            ? "bg-emerald-500/20 text-emerald-200"
-                            : memory.verification_status === "rejected"
-                              ? "bg-rose-500/20 text-rose-200"
+                          className={`rounded-full px-2.5 py-0.5 font-medium ${
+                            memory.workflow_stage === "approved"
+                              ? "bg-emerald-500/20 text-emerald-200"
                               : "bg-amber-500/20 text-amber-200"
                         }`}
                       >
-                        {memory.verification_status}
+                          {memory.workflow_stage === "approved"
+                            ? "Shared with patient"
+                            : memory.workflow_stage === "draft"
+                              ? "Draft"
+                              : "Not shared"}
                       </span>
                       <span className="rounded-full bg-navy-900 px-2.5 py-0.5 text-slate-300">
                         Sync: {memory.sync_status}
@@ -518,28 +507,6 @@ export function MemoriesPage() {
                     >
                       Edit
                     </button>
-
-                    {memory.verification_status !== "verified" && (
-                      <button
-                        type="button"
-                        onClick={() => void handleVerify(memory.id, "verified")}
-                        className="inline-flex min-h-10 items-center gap-1 rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3 text-xs font-medium text-emerald-100 hover:bg-emerald-500/25"
-                      >
-                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        Verify
-                      </button>
-                    )}
-
-                    {memory.verification_status !== "rejected" && (
-                      <button
-                        type="button"
-                        onClick={() => void handleVerify(memory.id, "rejected")}
-                        className="inline-flex min-h-10 items-center gap-1 rounded-xl border border-amber-400/40 bg-amber-500/15 px-3 text-xs font-medium text-amber-100 hover:bg-amber-500/25"
-                      >
-                        <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                        Reject
-                      </button>
-                    )}
 
                     <button
                       type="button"

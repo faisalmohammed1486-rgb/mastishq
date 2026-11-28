@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
 from app.models import Memory, MemoryCategory, MemoryImage, User
-from app.models.enums import ConsentStatus, VerificationStatus
+from app.models.enums import ConsentStatus, ContributionStage
 from app.schemas.memory import MemoryRead, TimelineGroup, TimelineResponse
 from app.services.authorization_service import AuthorizationService
 from app.services.retrieval_service import MemoryRetrievalService
@@ -41,7 +41,7 @@ class TimelineService:
         ctx = self._authz.resolve_patient_access(
             user=user, patient_id=patient_id, requirement="view"
         )
-        only_verified = True if ctx.is_patient_owner else not include_unverified
+        published_only = ctx.is_patient_owner or not include_unverified
         degraded_semantic = False
 
         if query and query.strip():
@@ -52,7 +52,7 @@ class TimelineService:
                 mode="hybrid",
                 category_slug=category_slug,
                 person=person,
-                include_unverified=not only_verified,
+                include_unverified=not published_only,
                 limit=100,
             )
             degraded_semantic = search_res.degraded_semantic
@@ -67,10 +67,10 @@ class TimelineService:
                 )
                 .where(Memory.patient_id == patient_id)
             )
-            if only_verified:
+            if published_only:
                 stmt = stmt.where(
-                    Memory.verification_status == VerificationStatus.VERIFIED.value,
                     Memory.consent_status == ConsentStatus.GRANTED.value,
+                    Memory.workflow_stage == ContributionStage.APPROVED.value,
                 )
             if category_slug:
                 stmt = stmt.join(MemoryCategory, Memory.category_id == MemoryCategory.id).where(

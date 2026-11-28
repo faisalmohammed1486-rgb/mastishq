@@ -1,5 +1,6 @@
 """Consent-based People Memory enrollment, recognition, and embedding lifecycle service."""
 
+import hashlib
 from collections import defaultdict
 from datetime import UTC, datetime
 from uuid import UUID
@@ -24,7 +25,6 @@ from app.schemas.people import (
     FaceQualityReport,
     PersonEnrollmentConsentUpdate,
     PersonProfileRead,
-    PersonVerifyRequest,
     RecognitionResponse,
 )
 from app.services.audit_service import AuditService
@@ -57,8 +57,8 @@ class PeopleMemoryService:
         self._audit = AuditService(db)
 
     def list_people(self, *, user: User, patient_id: UUID) -> list[FamilyMember]:
-        """List enrolled family members for an authorized patient."""
-        ctx = self._authz.resolve_patient_access(
+        """List family profiles so the patient can review and consent to enrollment."""
+        self._authz.resolve_patient_access(
             user=user, patient_id=patient_id, requirement="view"
         )
         stmt = (
@@ -67,11 +67,6 @@ class PeopleMemoryService:
             .where(FamilyMember.patient_id == patient_id)
             .order_by(FamilyMember.full_name)
         )
-        if ctx.is_patient_owner:
-            stmt = stmt.where(
-                FamilyMember.verification_status == VerificationStatus.VERIFIED.value,
-                FamilyMember.enrollment_consent_status == ConsentStatus.GRANTED.value,
-            )
         return list(self._db.scalars(stmt).unique().all())
 
     def get_person(
@@ -83,11 +78,10 @@ class PeopleMemoryService:
         )
         person = self._load_person(patient_id, family_member_id)
         if ctx.is_patient_owner and (
-            person.verification_status != VerificationStatus.VERIFIED.value
-            or person.enrollment_consent_status != ConsentStatus.GRANTED.value
+            person.enrollment_consent_status != ConsentStatus.GRANTED.value
         ):
             raise AppError(
-                message="Person profile is not available in Patient Mode.",
+                message="Person profile is not available until enrollment consent is granted.",
                 code="person_not_accessible",
                 status_code=status.HTTP_403_FORBIDDEN,
             )
@@ -130,59 +124,6 @@ class PeopleMemoryService:
         self._db.commit()
         return self._load_person(patient_id, family_member_id)
 
-    def verify_person(
-        self,
-        *,
-        user: User,
-        patient_id: UUID,
-        family_member_id: UUID,
-        payload: PersonVerifyRequest,
-    ) -> FamilyMember:
-        """Verify or reject a family member profile and sync Qdrant active flags."""
-        self._authz.resolve_patient_access(
-            user=user, patient_id=patient_id, requirement="verify_memories"
-        )
-        person = self._load_person(patient_id, family_member_id)
-        person.verification_status = payload.verification_status.value
-        person.verified_by_user_id = user.id
-        person.verified_at = datetime.now(UTC)
-
-        if payload.verification_status == VerificationStatus.REJECTED:
-            self._purge_person_embeddings(person)
-        else:
-            embeddings = list(
-                self._db.scalars(
-                    select(FaceEmbeddingRecord).where(
-                        FaceEmbeddingRecord.family_member_id == person.id,
-                        FaceEmbeddingRecord.is_active.is_(True),
-                    )
-                ).all()
-            )
-            for emb in embeddings:
-                self._face_store.upsert_face_embedding(
-                    embedding_id=emb.id,
-                    patient_id=patient_id,
-                    family_member_id=person.id,
-                    photo_id=emb.photo_id,
-                    vector=emb.embedding_vector,
-                    enrollment_consent_status=person.enrollment_consent_status,
-                    verification_status=person.verification_status,
-                    is_active=True,
-                )
-
-        self._db.add(person)
-        self._audit.record(
-            action="person.verify",
-            resource_type="family_member",
-            actor_user_id=user.id,
-            patient_id=patient_id,
-            resource_id=person.id,
-            details={"verification_status": payload.verification_status.value},
-            commit=False,
-        )
-        self._db.commit()
-        return self._load_person(patient_id, family_member_id)
-
     def enroll_photos(
         self,
         *,
@@ -192,7 +133,7 @@ class PeopleMemoryService:
         files: list[tuple[str, bytes, str]],
     ) -> FamilyMember:
         """Enroll one or more photographs for a consented family member."""
-        ctx = self._authz.resolve_patient_access(
+        self._authz.resolve_patient_access(
             user=user, patient_id=patient_id, requirement="manage_memories"
         )
         self._authz.require_consent(patient_id, ConsentScope.FACE_RECOGNITION)
@@ -215,13 +156,8 @@ class PeopleMemoryService:
             )
 
         now = datetime.now(UTC)
-        if (
-            ctx.can_verify_memories
-            and person.verification_status == VerificationStatus.PENDING.value
-        ):
-            person.verification_status = VerificationStatus.VERIFIED.value
-            person.verified_by_user_id = user.id
-            person.verified_at = now
+        person.verification_status = VerificationStatus.VERIFIED.value
+        person.verified_at = now
 
         enrolled_now = 0
         for filename, content, mime_type in files:
@@ -308,6 +244,54 @@ class PeopleMemoryService:
         )
         self._db.commit()
         return self._load_person(patient_id, family_member_id)
+
+    def enroll_memory_lane_photograph(
+        self,
+        *,
+        user: User,
+        patient_id: UUID,
+        family_member_id: UUID,
+        filename: str,
+        content: bytes,
+        mime_type: str,
+    ) -> FamilyMember:
+        """Enroll a tagged Memory Lane photo once, preserving normal photo enrollment behavior."""
+        self._authz.resolve_patient_access(
+            user=user, patient_id=patient_id, requirement="manage_memories"
+        )
+        self._authz.require_consent(patient_id, ConsentScope.FACE_RECOGNITION)
+        person = self._load_person(patient_id, family_member_id)
+        if person.enrollment_consent_status != ConsentStatus.GRANTED.value:
+            raise AppError(
+                message=(
+                    "Biometric enrollment consent for this family member must be granted first."
+                ),
+                code="person_enrollment_consent_required",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        checksum = hashlib.sha256(content).hexdigest()
+        already_enrolled = self._db.scalar(
+            select(FaceEmbeddingRecord.id)
+            .join(
+                FamilyMemberPhoto,
+                FaceEmbeddingRecord.photo_id == FamilyMemberPhoto.id,
+            )
+            .where(
+                FaceEmbeddingRecord.family_member_id == person.id,
+                FaceEmbeddingRecord.is_active.is_(True),
+                FamilyMemberPhoto.checksum_sha256 == checksum,
+            )
+        )
+        if already_enrolled is not None:
+            return person
+
+        return self.enroll_photos(
+            user=user,
+            patient_id=patient_id,
+            family_member_id=family_member_id,
+            files=[(filename, content, mime_type)],
+        )
 
     def get_enrollment_photo_content(
         self,
@@ -473,7 +457,8 @@ class PeopleMemoryService:
                 patient_id=patient_id,
                 threshold_used=threshold,
                 introduction=(
-                    "I do not recognize this person from your enrolled family directory."
+                    "No consented family face photos are enrolled for this patient yet. Grant "
+                    "this person's biometric consent and enroll a clear photo before trying again."
                 ),
                 quality=quality_report,
                 frame_retained=False,
@@ -529,10 +514,7 @@ class PeopleMemoryService:
             )
 
         person = self._load_person(patient_id, best_member_id)
-        if (
-            person.verification_status != VerificationStatus.VERIFIED.value
-            or person.enrollment_consent_status != ConsentStatus.GRANTED.value
-        ):
+        if person.enrollment_consent_status != ConsentStatus.GRANTED.value:
             return RecognitionResponse(
                 status="unknown",
                 patient_id=patient_id,
@@ -544,7 +526,7 @@ class PeopleMemoryService:
                 frame_retained=False,
             )
 
-        # Step 9: Retrieve verified memories associated with this person using Phase 01 retrieval
+        # Step 9: Retrieve shared memories associated with this person.
         search_res = self._retrieval.search(
             user=user,
             patient_id=patient_id,
@@ -556,7 +538,7 @@ class PeopleMemoryService:
         relevant_memories: list[MemoryRead] = [hit.memory for hit in search_res.results]
         source_memory_ids = [m.id for m in relevant_memories]
 
-        introduction = self._build_verified_introduction(
+        introduction = self._build_introduction(
             person=person,
             relevant_memories=relevant_memories,
         )
@@ -612,7 +594,6 @@ class PeopleMemoryService:
                         FaceEmbeddingRecord.patient_id == patient_id,
                         FaceEmbeddingRecord.is_active.is_(True),
                         FamilyMember.enrollment_consent_status == ConsentStatus.GRANTED.value,
-                        FamilyMember.verification_status == VerificationStatus.VERIFIED.value,
                     )
                 ).all()
             )
@@ -670,7 +651,7 @@ class PeopleMemoryService:
         return person
 
     @staticmethod
-    def _build_verified_introduction(
+    def _build_introduction(
         *,
         person: FamilyMember,
         relevant_memories: list[MemoryRead],
@@ -682,5 +663,5 @@ class PeopleMemoryService:
             categories = {m.category.slug for m in relevant_memories}
             if "family" in categories:
                 return f"{base} You both have some lovely family memories together."
-            return f"{base} You both share {len(relevant_memories)} verified memories together."
+            return f"{base} You both share {len(relevant_memories)} family memories together."
         return base

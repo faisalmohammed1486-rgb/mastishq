@@ -132,7 +132,6 @@ def _seed_memory(
     description: str,
     event_year: int | None = None,
     related_people_names: list[str] | None = None,
-    verify: bool = True,
 ) -> str:
     resp = client.post(
         f"/api/v1/patients/{patient_id}/memories",
@@ -147,15 +146,7 @@ def _seed_memory(
         },
     )
     assert resp.status_code == 201
-    mem_id = resp.json()["id"]
-    target_status = "verified" if verify else "pending"
-    ver = client.post(
-        f"/api/v1/patients/{patient_id}/memories/{mem_id}/verify",
-        headers=headers,
-        json={"verification_status": target_status},
-    )
-    assert ver.status_code == 200
-    return mem_id
+    return resp.json()["id"]
 
 
 def test_grounded_rag_retrieval_and_evidence_sources(tmp_path: Path) -> None:
@@ -176,7 +167,7 @@ def test_grounded_rag_retrieval_and_evidence_sources(tmp_path: Path) -> None:
             patient_name="Raghavendra Rao",
             preferred_name="Appa",
         )
-        verified_id = _seed_memory(
+        shared_id = _seed_memory(
             client,
             headers,
             patient_id,
@@ -184,18 +175,20 @@ def test_grounded_rag_retrieval_and_evidence_sources(tmp_path: Path) -> None:
             description="Visited Mysore Palace and walked in Brindavan Gardens together.",
             event_year=2018,
             related_people_names=["Rahul"],
-            verify=True,
         )
-        unverified_id = _seed_memory(
-            client,
-            headers,
-            patient_id,
-            title="Unverified Mysore note",
-            description="Secret draft detail that must never be surfaced by RAG.",
-            event_year=2019,
-            related_people_names=["SecretDraftPerson"],
-            verify=False,
+        draft = client.post(
+            f"/api/v1/patients/{patient_id}/contributions",
+            headers=headers,
+            json={
+                "title": "Private Mysore draft",
+                "description": "Secret draft detail that must never be surfaced by RAG.",
+                "category_slug": "travel",
+                "event_year": 2019,
+                "related_people_names": ["SecretDraftPerson"],
+            },
         )
+        assert draft.status_code == 201, draft.text
+        draft_id = draft.json()["id"]
 
         resp = client.post(
             f"/api/v1/patients/{patient_id}/conversations/ask",
@@ -206,8 +199,8 @@ def test_grounded_rag_retrieval_and_evidence_sources(tmp_path: Path) -> None:
         body = resp.json()
         assert body["insufficient_evidence"] is False
         assert body["hallucination_rejected"] is False
-        assert body["source_memory_ids"] == [verified_id]
-        assert unverified_id not in body["source_memory_ids"]
+        assert body["source_memory_ids"] == [shared_id]
+        assert draft_id not in body["source_memory_ids"]
         assert "Mysore" in body["answer_text"]
         assert len(llm.calls) == 1
         assert "SecretDraftPerson" not in llm.calls[0]["user_prompt"]
@@ -238,7 +231,6 @@ def test_insufficient_evidence_returns_required_fallback(tmp_path: Path) -> None
             description="A warm holiday with Rahul.",
             event_year=2018,
             related_people_names=["Rahul"],
-            verify=True,
         )
 
         resp = client.post(
@@ -280,7 +272,6 @@ def test_hallucination_rejection_blocks_invented_names_and_years(tmp_path: Path)
             description="You enjoyed Mysore Palace with Rahul.",
             event_year=2018,
             related_people_names=["Rahul"],
-            verify=True,
         )
 
         resp = client.post(
@@ -366,7 +357,6 @@ def test_followup_context_and_conversation_history(tmp_path: Path) -> None:
             description="Enjoyed evening lights at Mysore Palace with Rahul.",
             event_year=2018,
             related_people_names=["Rahul"],
-            verify=True,
         )
 
         first = client.post(
@@ -428,7 +418,6 @@ def test_cross_patient_isolation_prevents_memory_and_session_leakage(tmp_path: P
             description="Tea gardens with Kavita.",
             event_year=2016,
             related_people_names=["Kavita"],
-            verify=True,
         )
 
         ask_a = client.post(
@@ -494,7 +483,6 @@ def test_voice_stt_input_and_tts_repeat_playback(tmp_path: Path) -> None:
             description="Visited Mysore in 2018 with Rahul.",
             event_year=2018,
             related_people_names=["Rahul"],
-            verify=True,
         )
 
         voice_resp = client.post(

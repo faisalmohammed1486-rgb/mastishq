@@ -99,34 +99,6 @@ export async function submitContribution(
   );
 }
 
-export async function beginContributionReview(
-  patientId: string,
-  memoryId: string,
-): Promise<ContributionItem> {
-  return apiFetch<ContributionItem>(
-    `/patients/${patientId}/contributions/${memoryId}/begin-review`,
-    { method: "POST" },
-  );
-}
-
-export async function reviewContribution(
-  patientId: string,
-  memoryId: string,
-  payload: {
-    decision: "pending_review" | "approved" | "rejected";
-    review_notes?: string | null;
-    rejection_reason?: string | null;
-  },
-): Promise<ContributionItem> {
-  return apiFetch<ContributionItem>(
-    `/patients/${patientId}/contributions/${memoryId}/review`,
-    {
-      method: "POST",
-      body: JSON.stringify(payload),
-    },
-  );
-}
-
 export async function uploadVoiceMessage(
   patientId: string,
   payload: {

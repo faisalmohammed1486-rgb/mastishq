@@ -12,7 +12,7 @@ Scenarios:
   6.  Environmental awareness with object detection
   7.  Daily-companion reminder lifecycle
   8.  Memory-conversation RAG pipeline
-  9.  Multi-caregiver contribution and approval workflow
+  9.  Multi-caregiver contribution and direct publishing
   10. Familiar-voice-message upload, management, and playback
 """
 
@@ -561,7 +561,7 @@ class TestScenario08MemoryConversation:
             h = _headers(_register(c, "conv_cg@example.com"))
             pid = _create_patient(c, h)
 
-            # Seed and verify memory
+            # Seed a memory; it is available immediately after it is shared.
             r = c.post(
                 f"/api/v1/patients/{pid}/memories",
                 headers=h,
@@ -575,13 +575,6 @@ class TestScenario08MemoryConversation:
             )
             assert r.status_code == 201, r.text
             mid = r.json()["id"]
-
-            ver = c.post(
-                f"/api/v1/patients/{pid}/memories/{mid}/verify",
-                headers=h,
-                json={"verification_status": "verified"},
-            )
-            assert ver.status_code == 200, ver.text
 
             # Ask AI companion
             ask = c.post(
@@ -616,11 +609,11 @@ class TestScenario08MemoryConversation:
 
 
 # ===========================================================================
-# Scenario 9: Multi-caregiver contribution and approval workflow
+# Scenario 9: Multi-caregiver contribution and direct publishing
 # ===========================================================================
 
 
-class TestScenario09ContributionApprovalWorkflow:
+class TestScenario09ContributionPublishing:
     def test_contribution_lifecycle(self, client: TestClient) -> None:
         h1 = _headers(_register(client, "primary_cg@example.com", full_name="Primary Carer"))
         h2 = _headers(_register(client, "secondary_cg@example.com", full_name="Family Helper"))
@@ -659,24 +652,10 @@ class TestScenario09ContributionApprovalWorkflow:
         cid = create_r.json()["id"]
         assert create_r.json()["workflow_stage"] == "draft"
 
-        # Submit
+        # Share directly with the patient; no caregiver review is required.
         sub = client.post(f"/api/v1/patients/{pid}/contributions/{cid}/submit", headers=h2)
         assert sub.status_code == 200, sub.text
-        assert sub.json()["workflow_stage"] == "submitted"
-
-        # Primary begins review
-        begin = client.post(f"/api/v1/patients/{pid}/contributions/{cid}/begin-review", headers=h1)
-        assert begin.status_code == 200, begin.text
-        assert begin.json()["workflow_stage"] == "pending_review"
-
-        # Primary approves
-        approve = client.post(
-            f"/api/v1/patients/{pid}/contributions/{cid}/review",
-            headers=h1,
-            json={"decision": "approved", "review_notes": "Looks good!"},
-        )
-        assert approve.status_code == 200, approve.text
-        assert approve.json()["workflow_stage"] == "approved"
+        assert sub.json()["workflow_stage"] == "approved"
 
     def test_uninvited_caregiver_cannot_contribute(self, client: TestClient) -> None:
         h1 = _headers(_register(client, "prim2_cg@example.com"))

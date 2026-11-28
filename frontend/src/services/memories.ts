@@ -125,17 +125,6 @@ export function updateMemory(
   });
 }
 
-export function verifyMemory(
-  patientId: string,
-  memoryId: string,
-  verification_status: "verified" | "rejected" | "pending",
-): Promise<MemoryRecord> {
-  return apiFetch<MemoryRecord>(`/patients/${patientId}/memories/${memoryId}/verify`, {
-    method: "POST",
-    body: JSON.stringify({ verification_status }),
-  });
-}
-
 export function narrateMemory(
   patientId: string,
   memoryId: string,
@@ -198,6 +187,17 @@ export function uploadPhotograph(
   return apiFetch<MemoryImage>(`/patients/${patientId}/photographs`, {
     method: "POST",
     body: form,
+  });
+}
+
+export function updatePhotograph(
+  patientId: string,
+  imageId: string,
+  payload: { family_member_ids: string[] },
+): Promise<MemoryImage> {
+  return apiFetch<MemoryImage>(`/patients/${patientId}/photographs/${imageId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
   });
 }
 

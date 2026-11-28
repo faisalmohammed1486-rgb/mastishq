@@ -2,6 +2,7 @@
 
 from datetime import date
 from typing import Annotated, Literal
+from urllib.parse import quote
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile, status
@@ -27,7 +28,6 @@ from app.schemas.memory import (
     MemorySearchResponse,
     MemorySyncResponse,
     MemoryUpdate,
-    MemoryVerifyRequest,
     PhotographLinkRequest,
     PhotographUpdateRequest,
     TimelineResponse,
@@ -237,31 +237,9 @@ async def update_memory(
 
 
 @router.post(
-    "/patients/{patient_id}/memories/{memory_id}/verify",
-    response_model=MemoryRead,
-    summary="Verify or reject a memory",
-)
-async def verify_memory(
-    patient_id: UUID,
-    memory_id: UUID,
-    payload: MemoryVerifyRequest,
-    current_user: Annotated[User, Depends(get_current_user)],
-    memory_service: Annotated[MemoryService, Depends(get_memory_service)],
-) -> MemoryRead:
-    """Approve or reject a submitted memory (primary caregiver or admin)."""
-    memory = memory_service.verify_memory(
-        user=current_user,
-        patient_id=patient_id,
-        memory_id=memory_id,
-        payload=payload,
-    )
-    return MemoryRead.model_validate(memory, from_attributes=True)
-
-
-@router.post(
     "/patients/{patient_id}/memories/{memory_id}/narrate",
     response_model=MemoryNarrationResponse,
-    summary="Generate grounded narrative from approved memory facts",
+    summary="Generate grounded narrative from shared memory facts",
 )
 async def narrate_memory(
     patient_id: UUID,
@@ -354,7 +332,9 @@ async def download_memory_image(
         content=content,
         media_type=image.mime_type,
         headers={
-            "Content-Disposition": f'inline; filename="{image.original_filename}"',
+            "Content-Disposition": (
+                f"inline; filename*=UTF-8''{quote(image.original_filename, safe='')}"
+            ),
             "X-Content-Type-Options": "nosniff",
         },
     )
@@ -431,7 +411,9 @@ async def download_photograph(
         content=content,
         media_type=image.mime_type,
         headers={
-            "Content-Disposition": f'inline; filename="{image.original_filename}"',
+            "Content-Disposition": (
+                f"inline; filename*=UTF-8''{quote(image.original_filename, safe='')}"
+            ),
             "X-Content-Type-Options": "nosniff",
         },
     )
