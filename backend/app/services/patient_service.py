@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.exceptions import AppError
@@ -15,11 +15,13 @@ from app.models import (
     ConsentRecord,
     FamilyMember,
     Patient,
+    PatientAccessRequest,
     User,
 )
 from app.models.enums import (
     ConsentScope,
     ConsentStatus,
+    PatientAccessRequestStatus,
     PermissionLevel,
     RelationshipStatus,
     UserRole,
@@ -30,7 +32,11 @@ from app.schemas.patient import (
     CaregiverRelationshipUpdate,
     ConsentUpdate,
     FamilyMemberCreate,
+    PatientAccessRequestCreate,
+    PatientAccessRequestRead,
+    PatientAccessRequestReview,
     PatientCreate,
+    PatientSharingInfo,
     PatientUpdate,
 )
 from app.services.audit_service import AuditService
@@ -184,6 +190,261 @@ class PatientService:
             user=user, patient_id=patient_id, requirement="view"
         )
         return ctx.patient
+
+    def get_patient_sharing_info(self, user: User, patient_id: UUID) -> PatientSharingInfo:
+        """Return the permanent code and access requests to the owner or primary caregiver."""
+        ctx = self._authz.resolve_patient_access(
+            user=user, patient_id=patient_id, requirement="view"
+        )
+        if not ctx.is_patient_owner and not ctx.can_manage_caregivers:
+            raise AppError(
+                message="Only the patient or a primary caregiver can view the share code.",
+                code="patient_share_code_access_denied",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        requests = self._db.scalars(
+            select(PatientAccessRequest)
+            .options(
+                joinedload(PatientAccessRequest.patient),
+                joinedload(PatientAccessRequest.requester),
+                joinedload(PatientAccessRequest.reviewer),
+            )
+            .where(PatientAccessRequest.patient_id == patient_id)
+            .order_by(PatientAccessRequest.created_at.desc())
+        ).all()
+        return PatientSharingInfo(
+            patient_id=ctx.patient.id,
+            patient_name=ctx.patient.display_name,
+            share_code=ctx.patient.share_code,
+            access_requests=[self._to_access_request_read(row) for row in requests],
+        )
+
+    def request_patient_access(
+        self,
+        user: User,
+        payload: PatientAccessRequestCreate,
+    ) -> PatientAccessRequestRead:
+        """Create a pending caregiver join request from a permanent patient share code."""
+        if user.role != UserRole.CAREGIVER.value:
+            raise AppError(
+                message="Only caregiver accounts can request access to a patient network.",
+                code="forbidden_patient_access_request",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        normalized_code = "".join(
+            char for char in payload.share_code.upper() if char.isalnum()
+        )
+        patient = self._db.scalar(
+            select(Patient).where(
+                func.replace(func.upper(Patient.share_code), "-", "") == normalized_code
+            )
+        )
+        if patient is None:
+            raise AppError(
+                message="No patient was found for that sharing code. Check it and try again.",
+                code="patient_share_code_not_found",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+        if not self._authz.is_consent_granted(patient.id, ConsentScope.CAREGIVER_SHARING):
+            raise AppError(
+                message="Caregiver sharing is not currently enabled for this patient.",
+                code="patient_sharing_disabled",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        caregiver = self._db.scalar(select(Caregiver).where(Caregiver.user_id == user.id))
+        existing_relationship = None
+        if caregiver is not None:
+            existing_relationship = self._db.scalar(
+                select(CaregiverPatientRelationship).where(
+                    CaregiverPatientRelationship.patient_id == patient.id,
+                    CaregiverPatientRelationship.caregiver_id == caregiver.id,
+                    CaregiverPatientRelationship.status == RelationshipStatus.ACTIVE.value,
+                )
+            )
+        if existing_relationship is not None:
+            raise AppError(
+                message="Your account already has access to this patient.",
+                code="patient_access_already_granted",
+                status_code=status.HTTP_409_CONFLICT,
+            )
+
+        request = self._db.scalar(
+            select(PatientAccessRequest)
+            .options(
+                joinedload(PatientAccessRequest.patient),
+                joinedload(PatientAccessRequest.requester),
+                joinedload(PatientAccessRequest.reviewer),
+            )
+            .where(
+                PatientAccessRequest.patient_id == patient.id,
+                PatientAccessRequest.requester_user_id == user.id,
+            )
+        )
+        if request is None:
+            request = PatientAccessRequest(
+                patient_id=patient.id,
+                requester_user_id=user.id,
+                relationship_label=payload.relationship_label.strip(),
+                status=PatientAccessRequestStatus.PENDING.value,
+            )
+            self._db.add(request)
+        elif request.status == PatientAccessRequestStatus.PENDING.value:
+            return self._to_access_request_read(request)
+        else:
+            request.relationship_label = payload.relationship_label.strip()
+            request.status = PatientAccessRequestStatus.PENDING.value
+            request.reviewed_by_user_id = None
+            request.reviewed_at = None
+            request.review_note = None
+            self._db.add(request)
+
+        self._db.flush()
+        self._audit.record(
+            action="patient_access_request.create",
+            resource_type="patient_access_request",
+            actor_user_id=user.id,
+            patient_id=patient.id,
+            resource_id=request.id,
+            details={"relationship_label": request.relationship_label},
+            commit=False,
+        )
+        self._db.commit()
+        return self._load_access_request_read(request.id)
+
+    def list_my_patient_access_requests(self, user: User) -> list[PatientAccessRequestRead]:
+        """List access request statuses belonging to the authenticated caregiver."""
+        if user.role != UserRole.CAREGIVER.value:
+            raise AppError(
+                message="Only caregiver accounts can view caregiver access requests.",
+                code="forbidden_patient_access_request",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+        rows = self._db.scalars(
+            select(PatientAccessRequest)
+            .options(
+                joinedload(PatientAccessRequest.patient),
+                joinedload(PatientAccessRequest.requester),
+                joinedload(PatientAccessRequest.reviewer),
+            )
+            .where(PatientAccessRequest.requester_user_id == user.id)
+            .order_by(PatientAccessRequest.created_at.desc())
+        ).all()
+        return [self._to_access_request_read(row) for row in rows]
+
+    def review_patient_access_request(
+        self,
+        user: User,
+        patient_id: UUID,
+        request_id: UUID,
+        payload: PatientAccessRequestReview,
+    ) -> PatientAccessRequestRead:
+        """Approve or reject a request; approval grants contributor-only permissions."""
+        ctx = self._authz.resolve_patient_access(
+            user=user, patient_id=patient_id, requirement="view"
+        )
+        if not ctx.is_patient_owner and not ctx.can_manage_caregivers:
+            raise AppError(
+                message="Only the patient or a primary caregiver can review access requests.",
+                code="patient_access_review_denied",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+        request = self._db.scalar(
+            select(PatientAccessRequest)
+            .options(
+                joinedload(PatientAccessRequest.patient),
+                joinedload(PatientAccessRequest.requester),
+                joinedload(PatientAccessRequest.reviewer),
+            )
+            .where(
+                PatientAccessRequest.id == request_id,
+                PatientAccessRequest.patient_id == patient_id,
+            )
+        )
+        if request is None:
+            raise AppError(
+                message="Access request not found for this patient.",
+                code="patient_access_request_not_found",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+        if request.status != PatientAccessRequestStatus.PENDING.value:
+            raise AppError(
+                message="This access request has already been reviewed.",
+                code="patient_access_request_not_pending",
+                status_code=status.HTTP_409_CONFLICT,
+            )
+
+        now = datetime.now(UTC)
+        if payload.decision == "approved":
+            if not self._authz.is_consent_granted(patient_id, ConsentScope.CAREGIVER_SHARING):
+                raise AppError(
+                    message="Caregiver sharing is not currently enabled for this patient.",
+                    code="patient_sharing_disabled",
+                    status_code=status.HTTP_403_FORBIDDEN,
+                )
+            requester = request.requester
+            if requester.role != UserRole.CAREGIVER.value or not requester.is_active:
+                raise AppError(
+                    message="The requesting caregiver account is no longer available.",
+                    code="patient_access_request_user_unavailable",
+                    status_code=status.HTTP_409_CONFLICT,
+                )
+            caregiver = self._db.scalar(select(Caregiver).where(Caregiver.user_id == requester.id))
+            if caregiver is None:
+                caregiver = Caregiver(user_id=requester.id)
+                self._db.add(caregiver)
+                self._db.flush()
+
+            relationship = self._db.scalar(
+                select(CaregiverPatientRelationship).where(
+                    CaregiverPatientRelationship.patient_id == patient_id,
+                    CaregiverPatientRelationship.caregiver_id == caregiver.id,
+                )
+            )
+            if relationship is None:
+                relationship = CaregiverPatientRelationship(
+                    caregiver_id=caregiver.id,
+                    patient_id=patient_id,
+                    relationship_label=request.relationship_label,
+                    permission_level=PermissionLevel.CONTRIBUTOR.value,
+                    can_manage_memories=True,
+                    can_manage_consents=False,
+                    status=RelationshipStatus.ACTIVE.value,
+                    granted_by_user_id=user.id,
+                )
+                self._db.add(relationship)
+            elif relationship.status != RelationshipStatus.ACTIVE.value:
+                relationship.relationship_label = request.relationship_label
+                relationship.permission_level = PermissionLevel.CONTRIBUTOR.value
+                relationship.can_manage_memories = True
+                relationship.can_manage_consents = False
+                relationship.status = RelationshipStatus.ACTIVE.value
+                relationship.granted_by_user_id = user.id
+                self._db.add(relationship)
+            request.status = PatientAccessRequestStatus.APPROVED.value
+        else:
+            request.status = PatientAccessRequestStatus.REJECTED.value
+
+        request.reviewed_by_user_id = user.id
+        request.reviewed_at = now
+        request.review_note = payload.review_note.strip() if payload.review_note else None
+        self._db.add(request)
+        self._audit.record(
+            action=f"patient_access_request.{payload.decision}",
+            resource_type="patient_access_request",
+            actor_user_id=user.id,
+            patient_id=patient_id,
+            resource_id=request.id,
+            details={
+                "requester_user_id": str(request.requester_user_id),
+                "relationship_label": request.relationship_label,
+            },
+            commit=False,
+        )
+        self._db.commit()
+        return self._load_access_request_read(request.id)
 
     def update_patient(self, user: User, patient_id: UUID, payload: PatientUpdate) -> Patient:
         """Update patient metadata (requires primary caregiver or admin)."""
@@ -554,4 +815,34 @@ class PatientService:
             status=rel.status,
             created_at=rel.created_at,
             updated_at=rel.updated_at,
+        )
+
+    def _load_access_request_read(self, request_id: UUID) -> PatientAccessRequestRead:
+        request = self._db.scalar(
+            select(PatientAccessRequest)
+            .options(
+                joinedload(PatientAccessRequest.patient),
+                joinedload(PatientAccessRequest.requester),
+                joinedload(PatientAccessRequest.reviewer),
+            )
+            .where(PatientAccessRequest.id == request_id)
+        )
+        assert request is not None
+        return self._to_access_request_read(request)
+
+    @staticmethod
+    def _to_access_request_read(request: PatientAccessRequest) -> PatientAccessRequestRead:
+        return PatientAccessRequestRead(
+            id=request.id,
+            patient_id=request.patient_id,
+            patient_name=request.patient.display_name,
+            requester_user_id=request.requester_user_id,
+            requester_name=request.requester.full_name,
+            requester_email=request.requester.email,
+            relationship_label=request.relationship_label,
+            status=request.status,
+            reviewed_by_user_id=request.reviewed_by_user_id,
+            reviewed_at=request.reviewed_at,
+            review_note=request.review_note,
+            created_at=request.created_at,
         )

@@ -6,6 +6,8 @@ import type {
   ConsentStatus,
   FamilyMember,
   Patient,
+  PatientAccessRequest,
+  PatientSharingInfo,
   PermissionLevel,
   RelationshipStatus,
 } from "../types/api";
@@ -45,6 +47,40 @@ export function createPatient(payload: CreatePatientPayload): Promise<Patient> {
     method: "POST",
     body: JSON.stringify(payload),
   });
+}
+
+export function getPatientSharingInfo(patientId: string): Promise<PatientSharingInfo> {
+  return apiFetch<PatientSharingInfo>(`/patients/${patientId}/sharing`, { method: "GET" });
+}
+
+export function createPatientAccessRequest(payload: {
+  share_code: string;
+  relationship_label: string;
+}): Promise<PatientAccessRequest> {
+  return apiFetch<PatientAccessRequest>("/patients/access-requests", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listMyPatientAccessRequests(): Promise<PatientAccessRequest[]> {
+  return apiFetch<PatientAccessRequest[]>("/patients/access-requests/mine", {
+    method: "GET",
+  });
+}
+
+export function reviewPatientAccessRequest(
+  patientId: string,
+  requestId: string,
+  decision: "approved" | "rejected",
+): Promise<PatientAccessRequest> {
+  return apiFetch<PatientAccessRequest>(
+    `/patients/${patientId}/access-requests/${requestId}/review`,
+    {
+      method: "POST",
+      body: JSON.stringify({ decision }),
+    },
+  );
 }
 
 export function listPatientCaregivers(patientId: string): Promise<CaregiverRelationship[]> {

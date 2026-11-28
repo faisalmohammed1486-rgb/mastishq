@@ -77,6 +77,30 @@ export interface Patient {
   updated_at: string;
 }
 
+export type PatientAccessRequestStatus = "pending" | "approved" | "rejected";
+
+export interface PatientAccessRequest {
+  id: string;
+  patient_id: string;
+  patient_name: string;
+  requester_user_id: string;
+  requester_name: string;
+  requester_email: string;
+  relationship_label: string;
+  status: PatientAccessRequestStatus;
+  reviewed_by_user_id: string | null;
+  reviewed_at: string | null;
+  review_note: string | null;
+  created_at: string;
+}
+
+export interface PatientSharingInfo {
+  patient_id: string;
+  patient_name: string;
+  share_code: string;
+  access_requests: PatientAccessRequest[];
+}
+
 export type PermissionLevel = "primary" | "contributor" | "viewer";
 export type RelationshipStatus = "pending" | "active" | "revoked";
 

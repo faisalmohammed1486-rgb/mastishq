@@ -1,5 +1,6 @@
 """Patient, Caregiver, CaregiverPatientRelationship, and FamilyMember ORM models."""
 
+import secrets
 from datetime import date, datetime
 from typing import TYPE_CHECKING
 from uuid import UUID
@@ -23,6 +24,7 @@ from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 from app.models.enums import (
     ConsentStatus,
     InvitationStatus,
+    PatientAccessRequestStatus,
     PermissionLevel,
     RelationshipStatus,
     VerificationStatus,
@@ -34,6 +36,13 @@ if TYPE_CHECKING:
     from app.models.governance import ConsentRecord
     from app.models.memory import Memory
     from app.models.user import User
+
+
+def _new_patient_share_code() -> str:
+    """Create a permanent, non-sequential code used only to request patient access."""
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    value = "".join(secrets.choice(alphabet) for _ in range(16))
+    return f"MSH-{value[:4]}-{value[4:8]}-{value[8:12]}-{value[12:]}"
 
 
 class Patient(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -55,6 +64,13 @@ class Patient(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
     )
     display_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    share_code: Mapped[str] = mapped_column(
+        String(32),
+        unique=True,
+        index=True,
+        default=_new_patient_share_code,
+        nullable=False,
+    )
     preferred_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     date_of_birth: Mapped[date | None] = mapped_column(Date, nullable=True)
     language_preference: Mapped[str] = mapped_column(String(32), default="en", nullable=False)
@@ -234,6 +250,50 @@ class CaregiverInvitation(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     patient: Mapped["Patient"] = relationship("Patient")
     invited_by: Mapped["User"] = relationship("User", foreign_keys=[invited_by_user_id])
+
+
+class PatientAccessRequest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Caregiver request to join a patient network using its permanent share code."""
+
+    __tablename__ = "patient_access_requests"
+    __table_args__ = (
+        UniqueConstraint(
+            "patient_id",
+            "requester_user_id",
+            name="uq_patient_access_requests_patient_requester",
+        ),
+    )
+
+    patient_id: Mapped[UUID] = mapped_column(
+        Uuid,
+        ForeignKey("patients.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    requester_user_id: Mapped[UUID] = mapped_column(
+        Uuid,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    relationship_label: Mapped[str] = mapped_column(String(100), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(32),
+        default=PatientAccessRequestStatus.PENDING.value,
+        index=True,
+        nullable=False,
+    )
+    reviewed_by_user_id: Mapped[UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    review_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    patient: Mapped["Patient"] = relationship("Patient")
+    requester: Mapped["User"] = relationship("User", foreign_keys=[requester_user_id])
+    reviewer: Mapped["User | None"] = relationship("User", foreign_keys=[reviewed_by_user_id])
 
 
 class FamilyMember(UUIDPrimaryKeyMixin, TimestampMixin, Base):

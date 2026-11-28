@@ -65,6 +65,22 @@ export function recognizeCameraFrame(
   });
 }
 
+export function getNewPersonIntroduction(
+  result: Pick<RecognitionResponse, "status" | "introduction"> & {
+    person: Pick<PersonProfile, "id"> | null;
+  },
+  previousPersonId: string | null,
+): string | null {
+  if (
+    result.status !== "recognized" ||
+    !result.person ||
+    result.person.id === previousPersonId
+  ) {
+    return null;
+  }
+  return result.introduction;
+}
+
 export async function fetchAuthorizedPathBlobUrl(apiPath: string): Promise<string> {
   const tokens = loadStoredTokens();
   const response = await fetch(`${env.apiBaseUrl}${apiPath}`, {

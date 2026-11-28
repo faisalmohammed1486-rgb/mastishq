@@ -9,6 +9,7 @@ from app.models.caregiver import (
     FamilyMember,
     FamilyMemberPhoto,
     Patient,
+    PatientAccessRequest,
 )
 from app.models.companion import (
     Acknowledgement,
@@ -38,6 +39,7 @@ __all__ = [
     "AuditLog",
     "Base",
     "Caregiver",
+    "PatientAccessRequest",
     "CaregiverInvitation",
     "CaregiverNotification",
     "CaregiverPatientRelationship",

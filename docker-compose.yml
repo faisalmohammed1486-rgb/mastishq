@@ -30,6 +30,8 @@ services:
   backend:
     build:
       context: ./backend
+      args:
+        INSTALL_FACE_RECOGNITION: "true"
     restart: unless-stopped
     depends_on:
       db:
@@ -53,6 +55,7 @@ services:
       - "8000:8000"
     volumes:
       - mastishq_storage:/app/storage
+      - mastishq_face_models:/root/.insightface
 
   frontend:
     build:
@@ -72,3 +75,4 @@ volumes:
   mastishq_pgdata:
   mastishq_qdrant:
   mastishq_storage:
+  mastishq_face_models:

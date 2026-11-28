@@ -1,91 +1,102 @@
 # Running Masthishq Locally on macOS
 
-This guide covers running the Phase 0 backend and frontend **independently** on macOS (Apple Silicon and Intel).
+This guide covers the host-based development workflow. For the one-command
+Docker setup, see the root [README](../README.md#quick-start-run-the-whole-stack).
 
----
+## Requirements
 
-## 1. Prerequisites
+- macOS on Apple Silicon or Intel
+- Python 3.12+, `uv`, Node.js 20+, and npm
+- Docker Desktop with Compose v2 for PostgreSQL and Qdrant
 
-Recommended tooling on macOS:
-
-- **Python 3.12+** (installed via Homebrew, `pyenv`, or `uv`)
-- **`uv`** (fast Python package & virtualenv manager): `brew install uv`
-- **Node.js 20+ and npm**: `brew install node`
-
-Verify your environment:
+Check the installed tools:
 
 ```bash
 python3 --version
 uv --version
 node --version
 npm --version
+docker compose version
 ```
 
-> **Note for Phase 0:** PostgreSQL, Qdrant, and a `GROQ_API_KEY` are **not required** to start or test the Phase 0 starter. They will be activated starting in Phase 1 and Phase 2.
+## 1. Start PostgreSQL and Qdrant
 
----
-
-## 2. Backend Setup & Startup (Port 8000)
-
-Open Terminal 1:
+From the repository root:
 
 ```bash
-cd /Users/faisal/mastishq/backend
+cp .env.example .env
+docker compose up -d db qdrant
+```
+
+The root environment template uses Docker service names. The host-based
+application settings come from the backend and frontend templates below.
+
+## 2. Configure and run the backend
+
+In terminal 1:
+
+```bash
+cd backend
 cp .env.example .env
 uv sync --extra dev
-```
-
-Start the FastAPI server with auto-reload:
-
-```bash
+uv run alembic upgrade head
+uv run python -m app.repositories.init_db
 uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Verify the backend:
-- Health check: `curl http://127.0.0.1:8000/api/v1/health`
-- Readiness check: `curl http://127.0.0.1:8000/api/v1/health/ready`
-- Swagger / OpenAPI docs: open `http://127.0.0.1:8000/docs` in your browser.
+The backend uses PostgreSQL at `localhost:5432` and Qdrant at
+`http://localhost:6333` by default. Check the API at
+<http://localhost:8000/api/v1/health>; interactive docs are at
+<http://localhost:8000/docs>.
 
----
+## 3. Configure and run the frontend
 
-## 3. Frontend Setup & Startup (Port 5173)
-
-Open Terminal 2:
+In terminal 2:
 
 ```bash
-cd /Users/faisal/mastishq/frontend
+cd frontend
 cp .env.example .env
-npm install
+npm ci
 npm run dev
 ```
 
-Open `http://localhost:5173` in your browser.
+Open <http://localhost:5173>. The default frontend API URL is
+`http://localhost:8000`; if you change the API address, update `VITE_API_URL`
+and `VITE_API_BASE_URL` in `frontend/.env` and allow the frontend origin in
+`CORS_ORIGINS` in `backend/.env`.
 
-- If the backend is running, the status card will display **Backend Connected**.
-- If the backend is stopped, the frontend continues running cleanly and displays **Backend Offline — Running Frontend Independently**.
+## Optional configuration
 
----
+- Google sign-in requires matching Google client IDs in `backend/.env` and
+  `frontend/.env`.
+- Groq-backed conversation or speech features require a Groq API key in
+  `backend/.env`.
+- The default TTS provider is the browser. Docker Compose installs the
+  optional face-recognition dependencies. For host-based backend development,
+  install them with `uv sync --extra dev --extra face-recognition`. Object
+  detection uses the broader optional `vision` extra. The first face-recognition
+  request downloads the model; Docker Compose keeps it in the
+  `mastishq_face_models` volume.
+- The backend uses local storage by default for uploaded media. Keep the
+  storage directory private and do not commit uploaded data.
 
-## 4. Running Tests & Quality Checks
-
-### Backend Tests & Linter
+## Tests and troubleshooting
 
 ```bash
-cd /Users/faisal/mastishq/backend
-uv run pytest
-uv run ruff check app tests
-```
+cd backend
+uv run --extra dev pytest
+uv run --extra dev ruff check app tests
 
-### Frontend Typecheck & Production Build
-
-```bash
-cd /Users/faisal/mastishq/frontend
+cd ../frontend
+npm test
 npm run build
 ```
 
----
-
-## 5. Common macOS Troubleshooting
-
-- **Port 8000 or 5173 already in use:** Check existing listeners with `lsof -i :8000` or `lsof -i :5173` and override `BACKEND_PORT` or Vite's `--port` flag if needed.
-- **CORS error in browser:** Ensure `CORS_ORIGINS` in `backend/.env` matches the exact frontend origin (default: `http://localhost:5173,http://127.0.0.1:5173`).
+- If PostgreSQL or Qdrant is unavailable, check `docker compose ps` and
+  `docker compose logs db qdrant`.
+- If a port is occupied, stop the other service or configure a different port.
+- A browser CORS error usually means the current Vite origin is missing from
+  `CORS_ORIGINS` in `backend/.env`.
+- For service-specific configuration and deployment notes, see
+  [`DEPLOYMENT_GUIDE.md`](DEPLOYMENT_GUIDE.md) and
+  [`architecture.md`](architecture.md).

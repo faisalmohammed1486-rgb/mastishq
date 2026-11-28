@@ -1,129 +1,189 @@
 # Masthishq
 
-**Masthishq** is an AI-powered cognitive memory companion designed to support people living with Alzheimer's disease and dementia—helping them reconnect with familiar people, personal experiences, everyday objects, routines, and family voices.
+Masthishq is an assistive memory companion for people living with dementia and
+their caregivers. It brings together personal memories, familiar people,
+caregiver-approved voice messages, everyday routines, and grounded conversation.
+It is **not** a medical diagnostic, treatment, or clinical decision-support system.
 
-> **Important Scope Notice:** Masthishq is a supportive, assistive memory companion. It is **not** a medical diagnostic, clinical decision, or treatment system.
+## Architecture
 
----
-
-## Project Status: All 10 Development Phases Completed
-
-Masthishq has completed its planned 10-phase development cycle, progressing from greenfield architecture and initialization to unified AI orchestration, quality assurance, security review, and release preparation.
-
-### Technology Stack
-
-- **Backend:** Python 3.12+, FastAPI, Pydantic v2, SQLAlchemy, Alembic
-- **Frontend:** React, Vite, TypeScript, Tailwind CSS
-- **Database & Storage:** PostgreSQL, Qdrant, S3-compatible / local object storage
-- **AI & Machine Learning:** Groq API, semantic embeddings, OpenCV, InsightFace, YOLO
-- **Voice:** Speech-to-Text (STT) and Text-to-Speech (TTS)
-
-### Development Milestones
-
-- Greenfield architecture and project initialization
-- Database, authentication, and memory engine
-- Memory Lane and personal memory timeline
-- Face recognition and People Memory
-- AI-powered environmental awareness
-- Daily Life Companion and reminders
-- Memory Conversation
-- Caregiver Contribution Network
-- Familiar Voice Messages
-- Unified AI orchestration, integration, quality assurance, and release preparation
-
-**Current focus:** Application validation, end-to-end testing, deployment preparation, and real-world usability evaluation.
-
----
-
-## Project Structure
+Masthishq is a modular monolith with a separate single-page web client:
 
 ```text
-mastishq/
+Browser (React / TypeScript)
+    │ REST / JSON: /api/v1
+    ▼
+FastAPI backend
+    ├── PostgreSQL: users, patients, memories, consent, audit, routines
+    ├── Qdrant: patient-scoped memory and face vectors
+    ├── Local filesystem storage: photographs and audio
+    └── Optional providers: Groq, Google sign-in, local/optional vision models
+```
+
+In the Docker setup, Nginx serves the frontend on port `3000` and proxies
+`/api/` to FastAPI on port `8000`. The Vite development server instead calls
+FastAPI directly. Database access, authorization, consent checks, and feature
+logic stay in the backend.
+
+### Repository structure
+
+```text
+.
 ├── backend/
-│   ├── alembic/                 # Database migration environment
 │   ├── app/
-│   │   ├── api/                 # Versioned REST routers and dependencies
-│   │   ├── core/                # Settings, structured logging, error handlers
-│   │   ├── models/              # SQLAlchemy ORM base and domain models
-│   │   ├── repositories/        # Data-access abstractions
-│   │   ├── schemas/             # Pydantic request/response contracts
-│   │   ├── services/            # Domain & orchestration services
-│   │   └── main.py              # FastAPI application factory
-│   ├── tests/                   # Pytest unit and API tests
-│   ├── alembic.ini
-│   ├── pyproject.toml
-│   └── .env.example
+│   │   ├── api/v1/           # Versioned routes and request dependencies
+│   │   ├── core/             # Settings, security, cookies, errors, logging
+│   │   ├── models/           # SQLAlchemy domain models
+│   │   ├── repositories/     # Database and object-storage adapters
+│   │   ├── schemas/          # Pydantic API contracts
+│   │   ├── services/         # Auth, memory, vision, companion, voice, orchestration
+│   │   └── main.py           # FastAPI app factory and lifecycle
+│   ├── alembic/              # Database migrations
+│   ├── tests/                # Backend unit and API integration tests
+│   ├── pyproject.toml        # Python dependencies and Ruff/Pytest config
+│   └── Dockerfile
 ├── frontend/
-│   ├── public/
 │   ├── src/
-│   │   ├── components/          # Reusable UI components
-│   │   ├── config/              # Frontend environment configuration
-│   │   ├── pages/               # Landing & mode views
-│   │   ├── services/            # Typed API client
-│   │   ├── types/               # TypeScript API/domain interfaces
-│   │   ├── App.tsx
-│   │   ├── index.css
-│   │   └── main.tsx
-│   ├── index.html
-│   ├── package.json
-│   ├── tsconfig.json
-│   ├── vite.config.ts
-│   └── .env.example
-├── docs/
-│   ├── architecture.md          # System architecture & modular monolith design
-│   ├── api-design.md            # REST API contracts & error standards
-│   ├── database-design.md       # PostgreSQL, Qdrant & object storage design
-│   ├── security-privacy.md      # Patient isolation, consent, & AI traceability
-│   ├── roadmap.md               # Phased implementation roadmap (Phases 0–5)
-│   └── local-setup-macos.md     # Detailed macOS setup & troubleshooting guide
-├── .env.example                 # Root reference environment template
-└── .gitignore
+│   │   ├── components/       # Shared interface components
+│   │   ├── config/            # Vite environment configuration
+│   │   ├── context/           # Authentication and active-patient state
+│   │   ├── pages/             # Patient and caregiver screens
+│   │   ├── services/          # Typed API clients
+│   │   ├── types/             # Shared frontend API types
+│   │   └── App.tsx            # Application routes and navigation
+│   ├── tests/                 # Frontend component and API-client tests
+│   ├── package.json           # Frontend scripts and dependencies
+│   └── Dockerfile
+├── deploy/                    # Caddy reverse-proxy configuration
+├── docs/                      # Architecture, API, privacy, features, deployment
+├── docker-compose.yml         # Local full-stack services
+├── docker-compose.prod.yml    # Caddy/HTTPS deployment stack
+└── .env.example               # Docker Compose environment template
 ```
 
----
+### Main request flow
 
-## Quick Start (macOS)
+1. A page calls a typed function under `frontend/src/services/`.
+2. `apiClient.ts` sends the request to `/api/v1`, handles auth tokens, timeouts,
+   and the backend error envelope.
+3. FastAPI routes validate requests with Pydantic schemas and delegate to
+   services. Services apply access and consent rules before using repositories
+   or external providers.
+4. PostgreSQL stores structured records; Qdrant stores vectors; uploaded media
+   uses the configured storage adapter.
 
-See [docs/local-setup-macos.md](docs/local-setup-macos.md) for the complete macOS setup guide.
+## Requirements
 
-### 1. Run Backend (Port 8000)
+### Recommended: Docker Compose
+
+- Docker Desktop (or Docker Engine) with the Compose v2 plugin
+- Ports `3000`, `5432`, `6333`, and `8000` available
+
+### Running the development servers directly
+
+- Python **3.12 or newer**
+- [`uv`](https://docs.astral.sh/uv/)
+- Node.js **20 or newer** and npm
+- PostgreSQL 16 and Qdrant 1.12, locally or through Docker Compose
+
+Google OAuth and a Groq API key are optional. Without those credentials,
+password authentication and the available local/fallback flows can still be
+used. Some face-recognition and object-detection capabilities require the
+optional `vision` dependencies and model files. The current storage adapter is
+local filesystem storage; S3-compatible storage is not wired into the app.
+
+## Quick start: run the whole stack
+
+From the repository root:
 
 ```bash
-cd backend
 cp .env.example .env
-uv sync --extra dev
-uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+docker compose up --build
 ```
 
-Verify health endpoint:
-- `http://127.0.0.1:8000/api/v1/health`
-- Interactive OpenAPI docs: `http://127.0.0.1:8000/docs`
+Open:
 
-### 2. Run Frontend (Port 5173)
+- Web app: <http://localhost:3000>
+- API health: <http://localhost:8000/api/v1/health>
+- API documentation: <http://localhost:8000/docs>
+
+The backend container applies Alembic migrations and seeds reference memory
+categories on startup. PostgreSQL, Qdrant, and uploaded files are stored in
+Docker volumes. Stop the services with `Ctrl+C`, or run `docker compose down`.
+The values in `.env.example` are for local development only; replace them
+before any non-local deployment.
+
+## Run frontend and backend in development mode
+
+This mode runs Vite and FastAPI on the host while Docker supplies PostgreSQL and
+Qdrant.
+
+1. Start the supporting services from the repository root:
+
+   ```bash
+   cp .env.example .env
+   docker compose up -d db qdrant
+   ```
+
+2. In terminal 1, configure and start the backend:
+
+   ```bash
+   cd backend
+   cp .env.example .env
+   uv sync --extra dev
+   uv run alembic upgrade head
+   uv run python -m app.repositories.init_db
+   uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+   ```
+
+   Face recognition in this host-based setup needs the optional model runtime:
+   use `uv sync --extra dev --extra face-recognition` instead of the basic sync.
+   The first recognition request downloads the model. Docker Compose installs the
+   runtime and keeps that model in its `mastishq_face_models` volume.
+
+3. In terminal 2, install and start the frontend:
+
+   ```bash
+   cd frontend
+   cp .env.example .env
+   npm ci
+   npm run dev
+   ```
+
+4. Open <http://localhost:5173>. `frontend/.env.example` points the browser to
+   the host API at `http://localhost:8000`; the backend CORS defaults include
+   the Vite origins.
+
+To use SQLite for a backend-only local run, set
+`DATABASE_URL=sqlite+pysqlite:///./mastishq_local.db` in `backend/.env` and
+leave `AUTO_INIT_DB` unset or set it to `true`. Qdrant-dependent functions
+still need a reachable Qdrant service.
+
+## Tests and checks
 
 ```bash
-cd frontend
-cp .env.example .env
-npm install
-npm run dev
-```
-
-Open `http://localhost:5173` in your browser.
-
-### 3. Run Backend Tests
-
-```bash
+# Backend
 cd backend
-uv run pytest
+uv run --extra dev pytest
+uv run --extra dev ruff check app tests
+
+# Frontend
+cd ../frontend
+npm test
+npm run build
+
+# Compose configuration (from repository root)
+cd ..
+docker compose config --quiet
 ```
 
----
+## Configuration and documentation
 
-## Documentation
-
-- [System Architecture](docs/architecture.md)
-- [API Design](docs/api-design.md)
-- [Database Design](docs/database-design.md)
-- [Security & Privacy Design](docs/security-privacy.md)
-- [Phased Implementation Roadmap](docs/roadmap.md)
-- [Local Setup on macOS](docs/local-setup-macos.md)
+- Root `.env.example` is for the Docker Compose stack (service DNS names such
+  as `db` and `qdrant`).
+- `backend/.env.example` is for running FastAPI directly on the host
+  (`localhost` service addresses).
+- `frontend/.env.example` is for Vite development.
+- Do not commit `.env` files or real credentials.
+- Feature and API details are in [`docs/`](docs/); macOS-specific commands and
+  troubleshooting are in [`docs/local-setup-macos.md`](docs/local-setup-macos.md).

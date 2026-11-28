@@ -37,6 +37,14 @@ class InvitationStatus(StrEnum):
     REVOKED = "revoked"
 
 
+class PatientAccessRequestStatus(StrEnum):
+    """Lifecycle state for requests to join a patient's caregiver network."""
+
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+
+
 class ContributionStage(StrEnum):
     """Multi-caregiver memory contribution and approval workflow stages."""
 

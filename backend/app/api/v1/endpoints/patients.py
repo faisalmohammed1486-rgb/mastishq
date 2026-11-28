@@ -24,9 +24,13 @@ from app.schemas.patient import (
     ConsentUpdate,
     FamilyMemberCreate,
     FamilyMemberRead,
+    PatientAccessRequestCreate,
+    PatientAccessRequestRead,
+    PatientAccessRequestReview,
     PatientCreate,
     PatientLinkUser,
     PatientRead,
+    PatientSharingInfo,
     PatientUpdate,
 )
 from app.services.patient_service import PatientService
@@ -34,6 +38,32 @@ from app.services.people_service import PeopleMemoryService
 from app.services.qdrant_service import QdrantMemoryStore
 
 router = APIRouter(prefix="/patients", tags=["Patients & Caregiver Permissions"])
+
+
+@router.get(
+    "/access-requests/mine",
+    response_model=list[PatientAccessRequestRead],
+    summary="List caregiver access requests created by the current user",
+)
+async def list_my_access_requests(
+    current_user: Annotated[User, Depends(get_current_user)],
+    patient_service: Annotated[PatientService, Depends(get_patient_service)],
+) -> list[PatientAccessRequestRead]:
+    return patient_service.list_my_patient_access_requests(current_user)
+
+
+@router.post(
+    "/access-requests",
+    response_model=PatientAccessRequestRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Request contributor access using a permanent patient share code",
+)
+async def request_patient_access(
+    payload: PatientAccessRequestCreate,
+    current_user: Annotated[User, Depends(get_current_user)],
+    patient_service: Annotated[PatientService, Depends(get_patient_service)],
+) -> PatientAccessRequestRead:
+    return patient_service.request_patient_access(current_user, payload)
 
 
 @router.get("", response_model=list[PatientRead], summary="List accessible patients")
@@ -103,6 +133,39 @@ async def link_patient_user(
     """
     return PatientRead.model_validate(
         patient_service.link_patient_user(current_user, patient_id, payload.patient_user_email)
+    )
+
+
+@router.get(
+    "/{patient_id}/sharing",
+    response_model=PatientSharingInfo,
+    summary="Get patient sharing code and access requests",
+)
+async def get_patient_sharing_info(
+    patient_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    patient_service: Annotated[PatientService, Depends(get_patient_service)],
+) -> PatientSharingInfo:
+    return patient_service.get_patient_sharing_info(current_user, patient_id)
+
+
+@router.post(
+    "/{patient_id}/access-requests/{request_id}/review",
+    response_model=PatientAccessRequestRead,
+    summary="Approve or reject a caregiver access request",
+)
+async def review_patient_access_request(
+    patient_id: UUID,
+    request_id: UUID,
+    payload: PatientAccessRequestReview,
+    current_user: Annotated[User, Depends(get_current_user)],
+    patient_service: Annotated[PatientService, Depends(get_patient_service)],
+) -> PatientAccessRequestRead:
+    return patient_service.review_patient_access_request(
+        current_user,
+        patient_id,
+        request_id,
+        payload,
     )
 
 

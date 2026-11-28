@@ -19,6 +19,7 @@ import PatientHomePage from "../src/pages/PatientHomePage";
 import { RegisterPage } from "../src/pages/RegisterPage";
 import { apiFetch, loadStoredTokens, saveStoredTokens } from "../src/services/apiClient";
 import { getPatientOrchestratorStatus, invokeFeature } from "../src/services/orchestrator";
+import { getNewPersonIntroduction } from "../src/services/people";
 
 // ---------------------------------------------------------------------------
 // Minimal browser-API polyfills for SSR / Node environment
@@ -68,6 +69,23 @@ beforeEach(() => {
 // ---------------------------------------------------------------------------
 
 describe("UI Components", () => {
+  it("announces only newly recognized family members", () => {
+    const recognized = {
+      status: "recognized" as const,
+      person: { id: "person-1" },
+      introduction: "Hello! This is Rahul, your son.",
+    };
+    const unknown = {
+      status: "unknown" as const,
+      person: null,
+      introduction: "I do not recognize this person.",
+    };
+
+    assert.equal(getNewPersonIntroduction(recognized, null), recognized.introduction);
+    assert.equal(getNewPersonIntroduction(recognized, "person-1"), null);
+    assert.equal(getNewPersonIntroduction(unknown, null), null);
+  });
+
   it("BackendStatusBadge renders online state with version and phase", () => {
     const html = renderToStaticMarkup(
       React.createElement(BackendStatusBadge, {
@@ -209,6 +227,7 @@ describe("Navigation & Permission Guard", () => {
     );
     assert.match(html, /Sign In/);
     assert.match(html, /Register/);
+    assert.match(html, /<h1 class="text-lg font-bold tracking-tight text-slate-900">Masthishq<\/h1>/);
     assert.doesNotMatch(html, /Permissions/);
     assert.doesNotMatch(html, /Active Patient:/);
   });

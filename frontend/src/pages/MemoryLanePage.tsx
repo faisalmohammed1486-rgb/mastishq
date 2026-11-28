@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from "react";
 import {
   BookOpen,
   Calendar,
@@ -94,6 +101,8 @@ export function MemoryLanePage() {
   const [photoTargetMemoryId, setPhotoTargetMemoryId] = useState("");
   const [photoMemberIds, setPhotoMemberIds] = useState<string[]>([]);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [photoUploadSuccess, setPhotoUploadSuccess] = useState<string | null>(null);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
   const [linkTargets, setLinkTargets] = useState<Record<string, string>>({});
 
   const isCaregiverOrAdmin = user?.role === "caregiver" || user?.role === "administrator";
@@ -240,7 +249,9 @@ export function MemoryLanePage() {
       setPhotoTakenLabel("");
       setPhotoTargetMemoryId("");
       setPhotoMemberIds([]);
+      if (photoInputRef.current) photoInputRef.current.value = "";
       await loadData();
+      setPhotoUploadSuccess("Photo uploaded successfully and added to the patient library.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Photograph upload failed.");
     } finally {
@@ -640,8 +651,8 @@ export function MemoryLanePage() {
           <div>
             <h3 className="text-xl font-semibold text-white">Photograph Upload & Memory Linking</h3>
             <p className="text-xs text-slate-300">
-              All captions, dates, descriptions, and family member tags are explicitly entered by
-              caregivers.
+              Choose a photo first, then upload it. Captions, dates, descriptions, and family
+              member tags are optional.
             </p>
           </div>
 
@@ -649,14 +660,23 @@ export function MemoryLanePage() {
             <label className="block space-y-1.5">
               <span className="text-sm font-medium text-slate-200">Photograph File (JPEG/PNG/WebP)</span>
               <input
+                ref={photoInputRef}
                 type="file"
                 required
                 accept="image/jpeg,image/png,image/webp"
-                onChange={(e: ChangeEvent<HTMLInputElement>) =>
-                  setPhotoFile(e.target.files?.[0] ?? null)
-                }
-                className="block w-full rounded-xl border border-navy-700 bg-navy-950 p-2.5 text-sm text-slate-200"
+                onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                  setPhotoFile(e.target.files?.[0] ?? null);
+                  setPhotoUploadSuccess(null);
+                  setError(null);
+                }}
+                aria-describedby="photo-file-help"
+                className="block min-h-12 w-full cursor-pointer rounded-xl border border-navy-700 bg-white p-2.5 text-sm text-slate-700 file:mr-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-sky-100 file:px-3 file:py-2 file:font-semibold file:text-sky-800 hover:file:bg-sky-200"
               />
+              <span id="photo-file-help" className="block text-xs text-slate-500">
+                {photoFile
+                  ? `Selected: ${photoFile.name}`
+                  : "No photo selected yet. Choose a JPEG, PNG, or WebP image to enable upload."}
+              </span>
             </label>
 
             <label className="block space-y-1.5">
@@ -742,12 +762,26 @@ export function MemoryLanePage() {
               <button
                 type="submit"
                 disabled={!photoFile || uploadingPhoto}
-                className="min-h-11 rounded-xl bg-violet-500 px-5 text-sm font-semibold text-white hover:bg-violet-400 disabled:opacity-60"
+                className="min-h-11 rounded-xl bg-violet-600 px-5 text-sm font-semibold text-white transition hover:bg-violet-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500"
               >
                 {uploadingPhoto ? "Uploading..." : "Upload Photograph"}
               </button>
+              {!photoFile && (
+                <p className="mt-2 text-sm text-slate-500" role="status">
+                  Step 1: choose a photo above. Step 2: this button will become available.
+                </p>
+              )}
             </div>
           </form>
+
+          {photoUploadSuccess && (
+            <p
+              role="status"
+              className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800"
+            >
+              {photoUploadSuccess}
+            </p>
+          )}
 
           {photographs.length > 0 && (
             <div className="grid gap-4 border-t border-navy-700/70 pt-5 sm:grid-cols-2 lg:grid-cols-3">
