@@ -110,7 +110,31 @@ class PatientService:
                 status_code=status.HTTP_403_FORBIDDEN,
             )
 
+        # Optionally link this patient record to an existing patient-role user
+        linked_user_id: UUID | None = None
+        if getattr(payload, "patient_user_email", None):
+            pt_email = payload.patient_user_email.lower().strip()
+            pt_user = self._db.scalar(select(User).where(User.email == pt_email))
+            if pt_user is None or pt_user.role != UserRole.PATIENT.value:
+                raise AppError(
+                    message="No patient-role account found for that email address.",
+                    code="patient_user_not_found",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                )
+            # Ensure they don't already have a patient record linked
+            existing_pt = self._db.scalar(
+                select(Patient).where(Patient.user_id == pt_user.id)
+            )
+            if existing_pt is not None:
+                raise AppError(
+                    message="That patient user is already linked to another patient record.",
+                    code="patient_user_already_linked",
+                    status_code=status.HTTP_409_CONFLICT,
+                )
+            linked_user_id = pt_user.id
+
         patient = Patient(
+            user_id=linked_user_id,
             created_by_user_id=user.id,
             display_name=payload.display_name.strip(),
             preferred_name=payload.preferred_name.strip() if payload.preferred_name else None,
@@ -185,6 +209,55 @@ class PatientService:
             actor_user_id=user.id,
             patient_id=patient.id,
             resource_id=patient.id,
+            commit=False,
+        )
+        self._db.commit()
+        self._db.refresh(patient)
+        return patient
+
+    def link_patient_user(self, user: User, patient_id: UUID, patient_user_email: str) -> Patient:
+        """Link a patient-role user account to this patient record.
+
+        Only a primary caregiver or administrator may call this.
+        The target user must have role=patient and must not already be linked to a *different* record.
+        If the target user has an auto-created patient record from registration, its user_id is
+        cleared (orphaned) so the user is now exclusively linked to this caregiver-managed record.
+        """
+        self._authz.resolve_patient_access(
+            user=user, patient_id=patient_id, requirement="manage_caregivers"
+        )
+        patient = self._db.scalar(select(Patient).where(Patient.id == patient_id))
+
+        normalized_email = patient_user_email.lower().strip()
+        target_user = self._db.scalar(select(User).where(User.email == normalized_email))
+        if target_user is None or target_user.role != UserRole.PATIENT.value:
+            raise AppError(
+                message="No patient-role account found for that email address.",
+                code="patient_user_not_found",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        # Check the target user is not already linked to a *different* patient record
+        already_linked = self._db.scalar(
+            select(Patient).where(
+                Patient.user_id == target_user.id,
+                Patient.id != patient_id,
+            )
+        )
+        # Orphan the auto-created registration record if it exists (different PID)
+        if already_linked is not None:
+            already_linked.user_id = None
+            self._db.add(already_linked)
+
+        patient.user_id = target_user.id
+        self._db.add(patient)
+        self._audit.record(
+            action="patient.link_user",
+            resource_type="patient",
+            actor_user_id=user.id,
+            patient_id=patient.id,
+            resource_id=patient.id,
+            details={"linked_user_email": normalized_email},
             commit=False,
         )
         self._db.commit()

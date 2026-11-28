@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
-import { CheckCircle2, PlusCircle, Users } from "lucide-react";
+import { CheckCircle2, Link2, PlusCircle, Users } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
-import { createPatient } from "../services/patients";
+import { createPatient, linkPatientUser } from "../services/patients";
 
 interface PatientSelectionPageProps {
   onSelectPatient: () => void;
@@ -12,9 +12,17 @@ export function PatientSelectionPage({ onSelectPatient }: PatientSelectionPagePr
   const [displayName, setDisplayName] = useState("");
   const [preferredName, setPreferredName] = useState("");
   const [relationshipLabel, setRelationshipLabel] = useState("Primary Caregiver");
+  const [patientUserEmail, setPatientUserEmail] = useState("");
   const [notes, setNotes] = useState("");
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Per-patient link-user state
+  const [linkingPatientId, setLinkingPatientId] = useState<string | null>(null);
+  const [linkEmail, setLinkEmail] = useState("");
+  const [linkError, setLinkError] = useState<string | null>(null);
+  const [linkSuccess, setLinkSuccess] = useState<string | null>(null);
+  const [linking, setLinking] = useState(false);
 
   const canCreatePatient = user?.role === "caregiver" || user?.role === "administrator";
 
@@ -28,16 +36,39 @@ export function PatientSelectionPage({ onSelectPatient }: PatientSelectionPagePr
         preferred_name: preferredName.trim() || undefined,
         relationship_label: relationshipLabel.trim() || "Primary Caregiver",
         notes: notes.trim() || undefined,
+        patient_user_email: patientUserEmail.trim() || undefined,
       });
       await refreshPatients();
       setActivePatientId(created.id);
       setDisplayName("");
       setPreferredName("");
       setNotes("");
+      setPatientUserEmail("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create patient profile.");
     } finally {
       setCreating(false);
+    }
+  };
+
+  const handleLinkUser = async (patientId: string, e: FormEvent) => {
+    e.preventDefault();
+    setLinking(true);
+    setLinkError(null);
+    setLinkSuccess(null);
+    try {
+      await linkPatientUser(patientId, linkEmail.trim());
+      await refreshPatients();
+      setLinkSuccess("Patient account linked successfully.");
+      setLinkEmail("");
+      setTimeout(() => {
+        setLinkingPatientId(null);
+        setLinkSuccess(null);
+      }, 2000);
+    } catch (err) {
+      setLinkError(err instanceof Error ? err.message : "Failed to link patient account.");
+    } finally {
+      setLinking(false);
     }
   };
 
@@ -64,46 +95,100 @@ export function PatientSelectionPage({ onSelectPatient }: PatientSelectionPagePr
             No patient profiles are currently linked to your account.
             {canCreatePatient
               ? " Create a patient profile below to begin."
-              : " Ask a primary caregiver to invite or link your account."}
+              : " Ask a primary caregiver to link your account using your registered email."}
           </div>
         ) : (
           <div className="grid gap-4 md:grid-cols-2">
             {patients.map((patient) => {
               const isSelected = activePatient?.id === patient.id;
               return (
-                <button
-                  key={patient.id}
-                  type="button"
-                  onClick={() => {
-                    setActivePatientId(patient.id);
-                    onSelectPatient();
-                  }}
-                  className={`flex min-h-28 flex-col justify-between rounded-2xl border p-5 text-left transition ${
-                    isSelected
-                      ? "border-violet-400 bg-violet-500/15 shadow-lg shadow-violet-950/30"
-                      : "border-navy-700 bg-navy-900/90 hover:border-violet-400/50"
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <h3 className="text-lg font-semibold text-white">{patient.display_name}</h3>
-                      {patient.preferred_name && (
-                        <p className="text-sm text-violet-200">
-                          Preferred name: {patient.preferred_name}
-                        </p>
+                <div key={patient.id} className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActivePatientId(patient.id);
+                      onSelectPatient();
+                    }}
+                    className={`flex min-h-28 w-full flex-col justify-between rounded-2xl border p-5 text-left transition ${
+                      isSelected
+                        ? "border-violet-400 bg-violet-500/15 shadow-lg shadow-violet-950/30"
+                        : "border-navy-700 bg-navy-900/90 hover:border-violet-400/50"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <h3 className="text-lg font-semibold text-white">{patient.display_name}</h3>
+                        {patient.preferred_name && (
+                          <p className="text-sm text-violet-200">
+                            Preferred name: {patient.preferred_name}
+                          </p>
+                        )}
+                        {!patient.user_id && canCreatePatient && (
+                          <p className="mt-1 text-xs text-amber-400/80">No patient account linked</p>
+                        )}
+                      </div>
+                      {isSelected && (
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-violet-500 px-3 py-1 text-xs font-semibold text-white">
+                          <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          Active
+                        </span>
                       )}
                     </div>
-                    {isSelected && (
-                      <span className="inline-flex items-center gap-1.5 rounded-full bg-violet-500 px-3 py-1 text-xs font-semibold text-white">
-                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        Active
-                      </span>
+                    {patient.notes && (
+                      <p className="mt-3 line-clamp-2 text-xs text-slate-300">{patient.notes}</p>
                     )}
-                  </div>
-                  {patient.notes && (
-                    <p className="mt-3 line-clamp-2 text-xs text-slate-300">{patient.notes}</p>
+                  </button>
+
+                  {/* Per-patient link-user panel (caregiver only, patient not yet linked) */}
+                  {canCreatePatient && !patient.user_id && (
+                    <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 px-4 py-3">
+                      {linkingPatientId === patient.id ? (
+                        <form onSubmit={(e) => void handleLinkUser(patient.id, e)} className="flex flex-col gap-2">
+                          <p className="text-xs font-medium text-amber-300">Link patient's registered email:</p>
+                          {linkError && (
+                            <p className="text-xs text-rose-300">{linkError}</p>
+                          )}
+                          {linkSuccess && (
+                            <p className="text-xs text-emerald-300">{linkSuccess}</p>
+                          )}
+                          <div className="flex gap-2">
+                            <input
+                              type="email"
+                              required
+                              value={linkEmail}
+                              onChange={(e) => setLinkEmail(e.target.value)}
+                              placeholder="patient@example.com"
+                              className="flex-1 min-h-9 rounded-lg border border-navy-700 bg-navy-950 px-3 text-sm text-white focus:border-amber-400 focus:outline-none"
+                            />
+                            <button
+                              type="submit"
+                              disabled={linking}
+                              className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-400 disabled:opacity-60"
+                            >
+                              {linking ? "Linking…" : "Link"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => { setLinkingPatientId(null); setLinkError(null); }}
+                              className="rounded-lg border border-navy-600 px-3 py-1.5 text-xs text-slate-400 hover:text-white"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </form>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => { setLinkingPatientId(patient.id); setLinkError(null); setLinkEmail(""); }}
+                          className="flex items-center gap-1.5 text-xs text-amber-400 hover:text-amber-300"
+                        >
+                          <Link2 className="h-3.5 w-3.5" />
+                          Link patient account
+                        </button>
+                      )}
+                    </div>
                   )}
-                </button>
+                </div>
               );
             })}
           </div>
@@ -166,6 +251,20 @@ export function PatientSelectionPage({ onSelectPatient }: PatientSelectionPagePr
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="Enjoys classical music and garden walks"
+                className="min-h-12 w-full rounded-xl border border-navy-700 bg-navy-950 px-4 text-base text-white focus:border-violet-400 focus:outline-none"
+              />
+            </label>
+
+            <label className="block space-y-2 sm:col-span-2">
+              <span className="text-sm font-medium text-slate-200">
+                Patient&apos;s Account Email{" "}
+                <span className="font-normal text-slate-400">(optional — links their self-service access immediately)</span>
+              </span>
+              <input
+                type="email"
+                value={patientUserEmail}
+                onChange={(e) => setPatientUserEmail(e.target.value)}
+                placeholder="patient@example.com"
                 className="min-h-12 w-full rounded-xl border border-navy-700 bg-navy-950 px-4 text-base text-white focus:border-violet-400 focus:outline-none"
               />
             </label>
