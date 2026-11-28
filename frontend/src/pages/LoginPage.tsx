@@ -1,12 +1,17 @@
 import { useState, type FormEvent } from "react";
-import { LogIn, ArrowLeft } from "lucide-react";
+import { ArrowLeft, Loader2, LogIn } from "lucide-react";
+import { GoogleAuthSection } from "../components/GoogleAuthSection";
+import { PasswordInput } from "../components/PasswordInput";
 import { useAuth } from "../context/AuthContext";
+import type { User } from "../types/api";
 
 interface LoginPageProps {
-  onSuccess: () => void;
+  onSuccess: (user: User) => void;
   onNavigateRegister: () => void;
   onBack: () => void;
 }
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function LoginPage({ onSuccess, onNavigateRegister, onBack }: LoginPageProps) {
   const { login } = useAuth();
@@ -17,11 +22,23 @@ export function LoginPage({ onSuccess, onNavigateRegister, onBack }: LoginPagePr
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    if (submitting) return;
+
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !EMAIL_PATTERN.test(trimmedEmail)) {
+      setError("Please enter a valid email address.");
+      return;
+    }
+    if (!password) {
+      setError("Please enter your password.");
+      return;
+    }
+
     setError(null);
     setSubmitting(true);
     try {
-      await login({ email, password });
-      onSuccess();
+      const signedInUser = await login({ email: trimmedEmail, password });
+      onSuccess(signedInUser);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to sign in.");
     } finally {
@@ -60,41 +77,54 @@ export function LoginPage({ onSuccess, onNavigateRegister, onBack }: LoginPagePr
           </div>
         )}
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-5">
+        <form noValidate onSubmit={(e) => void handleSubmit(e)} className="space-y-5">
           <label className="block space-y-2">
             <span className="text-sm font-medium text-slate-200">Email Address</span>
             <input
               type="email"
               required
+              disabled={submitting}
               autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="caregiver@example.com"
-              className="min-h-12 w-full rounded-xl border border-navy-700 bg-navy-950 px-4 text-base text-white placeholder:text-slate-500 focus:border-violet-400 focus:outline-none"
+              className="min-h-12 w-full rounded-xl border border-navy-700 bg-navy-950 px-4 text-base text-white placeholder:text-slate-500 focus:border-violet-400 focus:outline-none disabled:opacity-60"
             />
           </label>
 
-          <label className="block space-y-2">
-            <span className="text-sm font-medium text-slate-200">Password</span>
-            <input
-              type="password"
-              required
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Enter your password"
-              className="min-h-12 w-full rounded-xl border border-navy-700 bg-navy-950 px-4 text-base text-white placeholder:text-slate-500 focus:border-violet-400 focus:outline-none"
-            />
-          </label>
+          <PasswordInput
+            label="Password"
+            value={password}
+            onChange={setPassword}
+            placeholder="Enter your password"
+            autoComplete="current-password"
+            disabled={submitting}
+          />
 
           <button
             type="submit"
             disabled={submitting}
-            className="min-h-12 w-full rounded-xl bg-violet-500 px-5 py-3 text-base font-semibold text-white shadow-md shadow-violet-950/50 transition hover:bg-violet-400 disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-violet-500 px-5 py-3 text-base font-semibold text-white shadow-md shadow-violet-950/50 transition hover:bg-violet-400 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {submitting ? "Signing in..." : "Sign In"}
+            {submitting ? (
+              <>
+                <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+                <span>Signing in...</span>
+              </>
+            ) : (
+              "Sign In"
+            )}
           </button>
         </form>
+
+        <div className="mt-5">
+          <GoogleAuthSection
+            mode="signin"
+            disabled={submitting}
+            onAuthenticated={onSuccess}
+            onError={setError}
+          />
+        </div>
 
         <p className="mt-6 text-center text-sm text-slate-300">
           Need an account?{" "}

@@ -222,6 +222,7 @@ export async function fetchAuthorizedImageUrl(
     ? `/api/v1/patients/${patientId}/memories/${memoryId}/images/${imageId}`
     : `/api/v1/patients/${patientId}/photographs/${imageId}`;
   const response = await fetch(`${env.apiBaseUrl}${path}`, {
+    credentials: "include",
     headers: tokens?.access_token
       ? { Authorization: `Bearer ${tokens.access_token}` }
       : undefined,
@@ -254,6 +255,7 @@ export async function uploadMemoryPhotograph(
     `${env.apiBaseUrl}/api/v1/patients/${patientId}/photographs`,
     {
       method: "POST",
+      credentials: "include",
       headers: tokens?.access_token
         ? { Authorization: `Bearer ${tokens.access_token}` }
         : undefined,

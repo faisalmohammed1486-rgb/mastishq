@@ -1,16 +1,21 @@
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import type { ReactNode } from "react";
+import { env } from "../config/env";
 import { loadStoredTokens, saveStoredTokens } from "../services/apiClient";
 import {
+  completeGoogleSignIn,
   fetchCurrentUser,
+  googleSignIn,
   loginUser,
   logoutUser,
   registerUser,
+  type GoogleAuthPayload,
+  type GoogleCompletePayload,
   type LoginPayload,
   type RegisterPayload,
 } from "../services/auth";
 import { listPatients } from "../services/patients";
-import type { Patient, User } from "../types/api";
+import type { GoogleAuthResponse, Patient, TokenPair, User } from "../types/api";
 
 interface AuthContextValue {
   user: User | null;
@@ -20,8 +25,10 @@ interface AuthContextValue {
   setActivePatientId: (patientId: string) => void;
   refreshPatients: () => Promise<void>;
   refreshUser: () => Promise<void>;
-  login: (payload: LoginPayload) => Promise<void>;
-  register: (payload: RegisterPayload) => Promise<void>;
+  login: (payload: LoginPayload) => Promise<User>;
+  register: (payload: RegisterPayload) => Promise<User>;
+  loginWithGoogle: (payload: GoogleAuthPayload) => Promise<GoogleAuthResponse>;
+  completeGoogleOnboarding: (payload: GoogleCompletePayload) => Promise<User>;
   logout: () => Promise<void>;
 }
 
@@ -63,10 +70,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await refreshPatients();
   }, [refreshPatients]);
 
+  const applyAuthenticatedSession = useCallback(
+    async (tokens: TokenPair, nextUser: User): Promise<User> => {
+      if (env.useCookieAuth) {
+        saveStoredTokens(null);
+      } else {
+        saveStoredTokens(tokens);
+      }
+      setUser(nextUser);
+      await refreshPatients();
+      return nextUser;
+    },
+    [refreshPatients],
+  );
+
   useEffect(() => {
     const init = async () => {
       const tokens = loadStoredTokens();
-      if (!tokens?.access_token) {
+      if (!tokens?.access_token && !env.useCookieAuth) {
         setInitializing(false);
         return;
       }
@@ -84,30 +105,45 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [refreshUser]);
 
   const login = useCallback(
-    async (payload: LoginPayload) => {
+    async (payload: LoginPayload): Promise<User> => {
       const response = await loginUser(payload);
-      saveStoredTokens(response.tokens);
-      setUser(response.user);
-      await refreshPatients();
+      return applyAuthenticatedSession(response.tokens, response.user);
     },
-    [refreshPatients],
+    [applyAuthenticatedSession],
   );
 
   const register = useCallback(
-    async (payload: RegisterPayload) => {
+    async (payload: RegisterPayload): Promise<User> => {
       const response = await registerUser(payload);
-      saveStoredTokens(response.tokens);
-      setUser(response.user);
-      await refreshPatients();
+      return applyAuthenticatedSession(response.tokens, response.user);
     },
-    [refreshPatients],
+    [applyAuthenticatedSession],
+  );
+
+  const loginWithGoogle = useCallback(
+    async (payload: GoogleAuthPayload): Promise<GoogleAuthResponse> => {
+      const response = await googleSignIn(payload);
+      if (response.status === "authenticated" && response.tokens && response.user) {
+        await applyAuthenticatedSession(response.tokens, response.user);
+      }
+      return response;
+    },
+    [applyAuthenticatedSession],
+  );
+
+  const completeGoogleOnboarding = useCallback(
+    async (payload: GoogleCompletePayload): Promise<User> => {
+      const response = await completeGoogleSignIn(payload);
+      return applyAuthenticatedSession(response.tokens, response.user);
+    },
+    [applyAuthenticatedSession],
   );
 
   const logout = useCallback(async () => {
     const tokens = loadStoredTokens();
     try {
-      if (tokens?.refresh_token) {
-        await logoutUser(tokens.refresh_token);
+      if (tokens?.refresh_token || env.useCookieAuth) {
+        await logoutUser(tokens?.refresh_token);
       }
     } finally {
       saveStoredTokens(null);
@@ -133,6 +169,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         refreshUser,
         login,
         register,
+        loginWithGoogle,
+        completeGoogleOnboarding,
         logout,
       }}
     >

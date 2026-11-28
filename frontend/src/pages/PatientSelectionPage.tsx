@@ -49,7 +49,9 @@ export function PatientSelectionPage({ onSelectPatient }: PatientSelectionPagePr
             <Users className="h-6 w-6" aria-hidden="true" />
           </div>
           <div>
-            <h2 className="text-2xl font-bold text-white">Patient Selection</h2>
+            <h2 className="text-2xl font-bold text-white">
+              {canCreatePatient ? "Caregiver Dashboard — Patient Workspaces" : "Patient Selection"}
+            </h2>
             <p className="text-sm text-slate-300">
               Choose an authorized patient workspace. Every memory, image, and search is strictly
               isolated per patient.

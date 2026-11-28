@@ -147,11 +147,13 @@ describe("Pages & Form Validation", () => {
     assert.match(html, /Sign in to Masthishq/);
     assert.match(html, /type="email"/);
     assert.match(html, /type="password"/);
+    assert.match(html, /Show password/);
+    assert.match(html, /Continue with Google/);
     assert.match(html, /required=""/);
     assert.match(html, /Create an account/);
   });
 
-  it("RegisterPage renders role selection (caregiver/patient) and validation constraints", () => {
+  it("RegisterPage renders role selection (caregiver/patient), password toggle, Google sign-in, and validation constraints", () => {
     const html = renderToStaticMarkup(
       React.createElement(
         AuthProvider,
@@ -166,6 +168,8 @@ describe("Pages & Form Validation", () => {
     assert.match(html, /Create a Masthishq Account/);
     assert.match(html, /caregiver/);
     assert.match(html, /patient/);
+    assert.match(html, /Show password/);
+    assert.match(html, /Continue with Google/);
     assert.match(html, /minLength="2"/);
   });
 
@@ -293,6 +297,33 @@ describe("API Client & Orchestrator Integration", () => {
     await assert.rejects(
       () => apiFetch("/patients/p-1/people/recognize", { method: "POST" }),
       /Active patient consent for 'face_recognition' is required\./,
+    );
+  });
+
+  it("apiFetch distinguishes network failures from HTTP credential errors", async () => {
+    globalThis.fetch = (async () => {
+      throw new TypeError("Failed to fetch");
+    }) as typeof fetch;
+
+    await assert.rejects(
+      () => apiFetch("/auth/login", { method: "POST", auth: false }),
+      /Cannot reach the Masthishq server/i,
+    );
+
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          error: {
+            code: "invalid_credentials",
+            message: "Invalid email or password.",
+          },
+        }),
+        { status: 401, headers: { "Content-Type": "application/json" } },
+      )) as typeof fetch;
+
+    await assert.rejects(
+      () => apiFetch("/auth/login", { method: "POST", auth: false }),
+      /Invalid email or password\./,
     );
   });
 

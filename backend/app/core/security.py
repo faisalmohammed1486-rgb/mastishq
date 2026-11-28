@@ -18,7 +18,7 @@ def hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode("utf-8"), salt).decode("utf-8")
 
 
-def verify_password(plain_password: str, hashed_password: str) -> bool:
+def verify_password(plain_password: str, hashed_password: str | None) -> bool:
     """Verify a plaintext password against a stored bcrypt hash."""
     if not plain_password or not hashed_password:
         return False
@@ -95,3 +95,40 @@ def decode_token(token: str, settings: Settings, expected_type: str) -> dict[str
             status_code=status.HTTP_401_UNAUTHORIZED,
         )
     return payload
+
+
+def create_google_setup_token(
+    *,
+    google_sub: str,
+    email: str,
+    full_name: str,
+    picture: str | None,
+    settings: Settings,
+    expires_minutes: int = 10,
+) -> str:
+    """Create a short-lived signed token holding verified Google claims for role selection."""
+    now = datetime.now(UTC)
+    expire = now + timedelta(minutes=expires_minutes)
+    payload: dict[str, Any] = {
+        "sub": google_sub,
+        "email": email,
+        "full_name": full_name,
+        "picture": picture,
+        "type": "google_setup",
+        "jti": str(uuid4()),
+        "iat": int(now.timestamp()),
+        "exp": int(expire.timestamp()),
+    }
+    return jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
+
+
+def decode_google_setup_token(token: str, settings: Settings) -> dict[str, Any]:
+    """Decode and validate a pending Google role-selection setup token."""
+    claims = decode_token(token, settings, expected_type="google_setup")
+    if not claims.get("email") or not claims.get("full_name"):
+        raise AppError(
+            message="Invalid Google onboarding token.",
+            code="invalid_token",
+            status_code=status.HTTP_401_UNAUTHORIZED,
+        )
+    return claims

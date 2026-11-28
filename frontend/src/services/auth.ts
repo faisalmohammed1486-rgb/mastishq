@@ -1,5 +1,5 @@
 import { apiFetch } from "./apiClient";
-import type { AuthResponse, User, UserRole } from "../types/api";
+import type { AuthResponse, GoogleAuthResponse, User, UserRole } from "../types/api";
 
 export interface RegisterPayload {
   email: string;
@@ -13,6 +13,20 @@ export interface RegisterPayload {
 export interface LoginPayload {
   email: string;
   password: string;
+}
+
+export interface GoogleAuthPayload {
+  id_token: string;
+  role?: UserRole;
+  relationship_title?: string;
+  phone_number?: string;
+}
+
+export interface GoogleCompletePayload {
+  setup_token: string;
+  role: UserRole;
+  relationship_title?: string;
+  phone_number?: string;
 }
 
 export interface UpdateProfilePayload {
@@ -38,10 +52,26 @@ export function loginUser(payload: LoginPayload): Promise<AuthResponse> {
   });
 }
 
-export function logoutUser(refreshToken: string): Promise<void> {
+export function googleSignIn(payload: GoogleAuthPayload): Promise<GoogleAuthResponse> {
+  return apiFetch<GoogleAuthResponse>("/auth/google", {
+    method: "POST",
+    auth: false,
+    body: JSON.stringify(payload),
+  });
+}
+
+export function completeGoogleSignIn(payload: GoogleCompletePayload): Promise<AuthResponse> {
+  return apiFetch<AuthResponse>("/auth/google/complete", {
+    method: "POST",
+    auth: false,
+    body: JSON.stringify(payload),
+  });
+}
+
+export function logoutUser(refreshToken?: string): Promise<void> {
   return apiFetch<void>("/auth/logout", {
     method: "POST",
-    body: JSON.stringify({ refresh_token: refreshToken }),
+    body: refreshToken ? JSON.stringify({ refresh_token: refreshToken }) : undefined,
   });
 }
 

@@ -7,11 +7,12 @@ import {
   HeartHandshake,
   Home,
   LogIn,
+  LogOut,
   MessageCircleHeart,
   Mic,
   ScanFace,
   ShieldCheck,
-  User,
+  User as UserIcon,
   UserPlus,
   Users,
   Volume2,
@@ -34,6 +35,7 @@ import { PermissionsPage } from "./pages/PermissionsPage";
 import { ProfilePage } from "./pages/ProfilePage";
 import { RegisterPage } from "./pages/RegisterPage";
 import VoiceRecorderPage from "./pages/VoiceRecorderPage";
+import type { User } from "./types/api";
 
 type AppRoute =
   | "landing"
@@ -53,50 +55,81 @@ type AppRoute =
   | "voice-recorder"
   | "audio-library";
 
+const PRIVATE_ROUTES: AppRoute[] = [
+  "patients",
+  "home",
+  "memory-lane",
+  "people",
+  "awareness",
+  "companion",
+  "conversation",
+  "network",
+  "memories",
+  "permissions",
+  "profile",
+  "voice-recorder",
+  "audio-library",
+];
+
+const CAREGIVER_ONLY_ROUTES: AppRoute[] = [
+  "patients",
+  "network",
+  "memories",
+  "voice-recorder",
+];
+
+function defaultRouteForUser(loggedInUser: User): AppRoute {
+  return loggedInUser.role === "patient" ? "home" : "patients";
+}
+
 export function App() {
-  const { user, activePatient, initializing } = useAuth();
+  const { user, activePatient, initializing, logout } = useAuth();
   const [route, setRoute] = useState<AppRoute>("landing");
 
   const resolvedRoute: AppRoute = (() => {
-    if (
-      !user &&
-      [
-        "patients",
-        "home",
-        "memory-lane",
-        "people",
-        "awareness",
-        "companion",
-        "conversation",
-        "network",
-        "memories",
-        "permissions",
-        "profile",
-        "voice-recorder",
-        "audio-library",
-      ].includes(route)
-    ) {
+    if (!user && PRIVATE_ROUTES.includes(route)) {
       return "login";
+    }
+    if (user?.role === "patient" && CAREGIVER_ONLY_ROUTES.includes(route)) {
+      return "home";
     }
     return route;
   })();
 
+  const handleAuthSuccess = (loggedInUser: User) => {
+    setRoute(defaultRouteForUser(loggedInUser));
+  };
+
+  const handleLogout = async () => {
+    await logout();
+    setRoute("login");
+  };
+
+  const allAuthenticatedNav: Array<{
+    id: AppRoute;
+    label: string;
+    icon: typeof Users;
+    caregiverOnly?: boolean;
+  }> = [
+    { id: "home", label: "Home", icon: Home },
+    { id: "memory-lane", label: "Memory Lane", icon: Clock },
+    { id: "conversation", label: "Talk", icon: MessageCircleHeart },
+    { id: "companion", label: "Companion", icon: CalendarClock },
+    { id: "people", label: "People", icon: ScanFace },
+    { id: "awareness", label: "Awareness", icon: Eye },
+    { id: "patients", label: "Patients", icon: Users, caregiverOnly: true },
+    { id: "network", label: "Network", icon: HeartHandshake, caregiverOnly: true },
+    { id: "memories", label: "Manage", icon: BookHeart, caregiverOnly: true },
+    { id: "voice-recorder", label: "Record", icon: Mic, caregiverOnly: true },
+    { id: "audio-library", label: "Listen", icon: Volume2 },
+    { id: "permissions", label: "Permissions", icon: ShieldCheck },
+    { id: "profile", label: "Profile", icon: UserIcon },
+  ];
+
   const navItems: Array<{ id: AppRoute; label: string; icon: typeof Users }> = user
-    ? [
-        { id: "home", label: "Home", icon: Home },
-        { id: "memory-lane", label: "Memory Lane", icon: Clock },
-        { id: "conversation", label: "Talk", icon: MessageCircleHeart },
-        { id: "companion", label: "Companion", icon: CalendarClock },
-        { id: "people", label: "People", icon: ScanFace },
-        { id: "awareness", label: "Awareness", icon: Eye },
-        { id: "patients", label: "Patients", icon: Users },
-        { id: "network", label: "Network", icon: HeartHandshake },
-        { id: "memories", label: "Manage", icon: BookHeart },
-        { id: "voice-recorder", label: "Record", icon: Mic },
-        { id: "audio-library", label: "Listen", icon: Volume2 },
-        { id: "permissions", label: "Permissions", icon: ShieldCheck },
-        { id: "profile", label: "Profile", icon: User },
-      ]
+    ? allAuthenticatedNav.filter(
+        (item) => !(user.role === "patient" && item.caregiverOnly),
+      )
     : [
         { id: "login", label: "Sign In", icon: LogIn },
         { id: "register", label: "Register", icon: UserPlus },
@@ -121,7 +154,9 @@ export function App() {
               <p className="text-xs text-violet-200/85">
                 {activePatient
                   ? `Active Patient: ${activePatient.display_name}`
-                  : "Cognitive Memory Companion"}
+                  : user
+                    ? `${user.full_name} (${user.role})`
+                    : "Cognitive Memory Companion"}
               </p>
             </div>
           </button>
@@ -146,6 +181,16 @@ export function App() {
                 </button>
               );
             })}
+            {user && (
+              <button
+                type="button"
+                onClick={() => void handleLogout()}
+                className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-navy-700/80 bg-navy-900/70 px-4 py-2 text-sm font-semibold text-slate-200 transition hover:border-rose-400/50 hover:text-rose-200"
+              >
+                <LogOut className="h-4 w-4" aria-hidden="true" />
+                <span>Sign Out</span>
+              </button>
+            )}
           </nav>
         </div>
       </header>
@@ -157,13 +202,13 @@ export function App() {
           </div>
         ) : resolvedRoute === "login" ? (
           <LoginPage
-            onSuccess={() => setRoute("home")}
+            onSuccess={handleAuthSuccess}
             onNavigateRegister={() => setRoute("register")}
             onBack={() => setRoute("landing")}
           />
         ) : resolvedRoute === "register" ? (
           <RegisterPage
-            onSuccess={() => setRoute("patients")}
+            onSuccess={handleAuthSuccess}
             onNavigateLogin={() => setRoute("login")}
             onBack={() => setRoute("landing")}
           />
@@ -198,7 +243,9 @@ export function App() {
             isAuthenticated={Boolean(user)}
             onNavigateLogin={() => setRoute("login")}
             onNavigateRegister={() => setRoute("register")}
-            onEnterWorkspace={() => setRoute(activePatient ? "memory-lane" : "patients")}
+            onEnterWorkspace={() =>
+              setRoute(user ? defaultRouteForUser(user) : "login")
+            }
           />
         )}
       </main>

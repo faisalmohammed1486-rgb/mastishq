@@ -80,6 +80,25 @@ class Settings(BaseSettings):
     refresh_token_expire_days: int = Field(default=7, ge=1, le=90)
     allow_admin_registration: bool = Field(default=False)
 
+    # Google OAuth / OpenID Connect
+    google_client_id: str = Field(default="")
+    google_client_secret: str = Field(default="")
+
+    # Cookie-Based Auth & HTTPS Enforcement (Production)
+    use_cookie_auth: bool = Field(default=False)
+    cookie_secure: bool | None = Field(default=None)
+    cookie_samesite: Literal["lax", "strict", "none"] = Field(default="lax")
+    cookie_domain: str | None = Field(default=None)
+    access_cookie_name: str = Field(default="masthishq_access")
+    refresh_cookie_name: str = Field(default="masthishq_refresh")
+    enforce_https: bool = Field(default=False)
+
+    # Authentication Rate Limiting & Local DB Initialization
+    auth_rate_limit_enabled: bool = Field(default=True)
+    auth_rate_limit_max_attempts: int = Field(default=15, ge=1, le=500)
+    auth_rate_limit_window_seconds: int = Field(default=60, ge=1, le=3600)
+    auto_init_db: bool = Field(default=False)
+
     # External AI & Speech Providers (optional; graceful degradation when blank)
     groq_api_key: str = Field(default="")
     groq_model: str = Field(default="llama-3.3-70b-versatile")
@@ -108,6 +127,18 @@ class Settings(BaseSettings):
     def is_groq_configured(self) -> bool:
         """Return True when a non-empty Groq API key is present."""
         return bool(self.groq_api_key.strip())
+
+    @property
+    def is_google_auth_configured(self) -> bool:
+        """Return True when a Google OAuth client ID is configured."""
+        return bool(self.google_client_id.strip())
+
+    @property
+    def should_auto_init_db(self) -> bool:
+        """Initialize schema & seed data on startup for SQLite dev runs or when enabled."""
+        if self.auto_init_db:
+            return True
+        return self.app_env != "test" and self.database_url.startswith("sqlite")
 
     @property
     def qdrant_collection_name(self) -> str:

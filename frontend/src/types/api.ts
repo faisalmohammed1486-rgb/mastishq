@@ -31,6 +31,7 @@ export interface User {
   email: string;
   full_name: string;
   role: UserRole;
+  auth_provider?: string;
   is_active: boolean;
   created_at: string;
   updated_at: string;
@@ -47,6 +48,20 @@ export interface TokenPair {
 export interface AuthResponse {
   tokens: TokenPair;
   user: User;
+}
+
+export interface GoogleProfilePreview {
+  email: string;
+  full_name: string;
+  picture?: string | null;
+}
+
+export interface GoogleAuthResponse {
+  status: "authenticated" | "role_required";
+  tokens?: TokenPair | null;
+  user?: User | null;
+  setup_token?: string | null;
+  google_profile?: GoogleProfilePreview | null;
 }
 
 export interface Patient {

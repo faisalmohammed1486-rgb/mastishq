@@ -1,13 +1,17 @@
 import { useState, type FormEvent } from "react";
-import { UserPlus, ArrowLeft } from "lucide-react";
+import { ArrowLeft, Loader2, UserPlus } from "lucide-react";
+import { GoogleAuthSection } from "../components/GoogleAuthSection";
+import { PasswordInput } from "../components/PasswordInput";
 import { useAuth } from "../context/AuthContext";
-import type { UserRole } from "../types/api";
+import type { User, UserRole } from "../types/api";
 
 interface RegisterPageProps {
-  onSuccess: () => void;
+  onSuccess: (user: User) => void;
   onNavigateLogin: () => void;
   onBack: () => void;
 }
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function RegisterPage({ onSuccess, onNavigateLogin, onBack }: RegisterPageProps) {
   const { register } = useAuth();
@@ -21,18 +25,35 @@ export function RegisterPage({ onSuccess, onNavigateLogin, onBack }: RegisterPag
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    if (submitting) return;
+
+    const trimmedName = fullName.trim();
+    const trimmedEmail = email.trim();
+    if (trimmedName.length < 2) {
+      setError("Full name must be at least 2 characters long.");
+      return;
+    }
+    if (!trimmedEmail || !EMAIL_PATTERN.test(trimmedEmail)) {
+      setError("Please enter a valid email address.");
+      return;
+    }
+    if (password.length < 8) {
+      setError("Password must be at least 8 characters long.");
+      return;
+    }
+
     setError(null);
     setSubmitting(true);
     try {
-      await register({
-        full_name: fullName,
-        email,
+      const registeredUser = await register({
+        full_name: trimmedName,
+        email: trimmedEmail,
         password,
         role,
         relationship_title:
           role === "caregiver" && relationshipTitle.trim() ? relationshipTitle.trim() : undefined,
       });
-      onSuccess();
+      onSuccess(registeredUser);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Registration failed.");
     } finally {
@@ -71,7 +92,7 @@ export function RegisterPage({ onSuccess, onNavigateLogin, onBack }: RegisterPag
           </div>
         )}
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-5">
+        <form noValidate onSubmit={(e) => void handleSubmit(e)} className="space-y-5">
           <div className="space-y-2">
             <span className="block text-sm font-medium text-slate-200">Account Role</span>
             <div className="grid grid-cols-2 gap-3">
@@ -79,6 +100,7 @@ export function RegisterPage({ onSuccess, onNavigateLogin, onBack }: RegisterPag
                 <button
                   key={option}
                   type="button"
+                  disabled={submitting}
                   onClick={() => setRole(option)}
                   className={`min-h-12 rounded-xl border px-4 py-2.5 text-sm font-semibold capitalize transition ${
                     role === option
@@ -98,10 +120,11 @@ export function RegisterPage({ onSuccess, onNavigateLogin, onBack }: RegisterPag
               type="text"
               required
               minLength={2}
+              disabled={submitting}
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
               placeholder="Meera Sharma"
-              className="min-h-12 w-full rounded-xl border border-navy-700 bg-navy-950 px-4 text-base text-white placeholder:text-slate-500 focus:border-violet-400 focus:outline-none"
+              className="min-h-12 w-full rounded-xl border border-navy-700 bg-navy-950 px-4 text-base text-white placeholder:text-slate-500 focus:border-violet-400 focus:outline-none disabled:opacity-60"
             />
           </label>
 
@@ -110,27 +133,25 @@ export function RegisterPage({ onSuccess, onNavigateLogin, onBack }: RegisterPag
             <input
               type="email"
               required
+              disabled={submitting}
               autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="meera@example.com"
-              className="min-h-12 w-full rounded-xl border border-navy-700 bg-navy-950 px-4 text-base text-white placeholder:text-slate-500 focus:border-violet-400 focus:outline-none"
+              className="min-h-12 w-full rounded-xl border border-navy-700 bg-navy-950 px-4 text-base text-white placeholder:text-slate-500 focus:border-violet-400 focus:outline-none disabled:opacity-60"
             />
           </label>
 
-          <label className="block space-y-2">
-            <span className="text-sm font-medium text-slate-200">Password (min 8 characters)</span>
-            <input
-              type="password"
-              required
-              minLength={8}
-              autoComplete="new-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Choose a strong password"
-              className="min-h-12 w-full rounded-xl border border-navy-700 bg-navy-950 px-4 text-base text-white placeholder:text-slate-500 focus:border-violet-400 focus:outline-none"
-            />
-          </label>
+          <PasswordInput
+            label="Password (min 8 characters)"
+            value={password}
+            onChange={setPassword}
+            placeholder="Choose a strong password"
+            autoComplete="new-password"
+            minLength={8}
+            disabled={submitting}
+            hint="Use at least 8 characters. Passwords are encrypted with bcrypt and never logged."
+          />
 
           {role === "caregiver" && (
             <label className="block space-y-2">
@@ -139,10 +160,11 @@ export function RegisterPage({ onSuccess, onNavigateLogin, onBack }: RegisterPag
               </span>
               <input
                 type="text"
+                disabled={submitting}
                 value={relationshipTitle}
                 onChange={(e) => setRelationshipTitle(e.target.value)}
                 placeholder="Daughter / Primary Caregiver"
-                className="min-h-12 w-full rounded-xl border border-navy-700 bg-navy-950 px-4 text-base text-white placeholder:text-slate-500 focus:border-violet-400 focus:outline-none"
+                className="min-h-12 w-full rounded-xl border border-navy-700 bg-navy-950 px-4 text-base text-white placeholder:text-slate-500 focus:border-violet-400 focus:outline-none disabled:opacity-60"
               />
             </label>
           )}
@@ -150,11 +172,27 @@ export function RegisterPage({ onSuccess, onNavigateLogin, onBack }: RegisterPag
           <button
             type="submit"
             disabled={submitting}
-            className="min-h-12 w-full rounded-xl bg-violet-500 px-5 py-3 text-base font-semibold text-white shadow-md shadow-violet-950/50 transition hover:bg-violet-400 disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-violet-500 px-5 py-3 text-base font-semibold text-white shadow-md shadow-violet-950/50 transition hover:bg-violet-400 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {submitting ? "Creating account..." : "Create Account"}
+            {submitting ? (
+              <>
+                <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+                <span>Creating account...</span>
+              </>
+            ) : (
+              "Create Account"
+            )}
           </button>
         </form>
+
+        <div className="mt-5">
+          <GoogleAuthSection
+            mode="register"
+            disabled={submitting}
+            onAuthenticated={onSuccess}
+            onError={setError}
+          />
+        </div>
 
         <p className="mt-6 text-center text-sm text-slate-300">
           Already registered?{" "}

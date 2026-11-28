@@ -4,13 +4,33 @@ import type { TokenPair } from "../types/api";
 const STORAGE_KEY = "masthishq_tokens";
 const DEFAULT_TIMEOUT_MS = 15000;
 
+export class ApiError extends Error {
+  status: number;
+  code: string;
+  details: Record<string, unknown>;
+
+  constructor(
+    message: string,
+    options: { status?: number; code?: string; details?: Record<string, unknown> } = {},
+  ) {
+    super(message);
+    this.name = "ApiError";
+    this.status = options.status ?? 0;
+    this.code = options.code ?? "unknown_error";
+    this.details = options.details ?? {};
+  }
+}
+
 async function fetchWithTimeout(
   input: string,
   init: RequestInit,
   timeoutMs: number = DEFAULT_TIMEOUT_MS,
 ): Promise<Response> {
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
-    throw new Error("You appear to be offline. Please check your connection and try again.");
+    throw new ApiError(
+      "You appear to be offline. Please check your connection and try again.",
+      { code: "offline" },
+    );
   }
   const controller = new AbortController();
   const externalSignal = init.signal;
@@ -24,12 +44,19 @@ async function fetchWithTimeout(
   }
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(input, { ...init, signal: controller.signal });
+    return await fetch(input, {
+      ...init,
+      credentials: init.credentials ?? "include",
+      signal: controller.signal,
+    });
   } catch (err) {
     if (err instanceof Error && err.name === "AbortError") {
-      throw new Error("Request timed out. Please try again.");
+      throw new ApiError("Request timed out. Please try again.", { code: "timeout" });
     }
-    throw new Error("Unable to reach the Masthishq server. Please check your connection.");
+    throw new ApiError(
+      `Cannot reach the Masthishq server at ${env.apiBaseUrl}. Ensure the backend server is running and try again.`,
+      { code: "network_error" },
+    );
   } finally {
     clearTimeout(timer);
     if (externalSignal) {
@@ -59,19 +86,34 @@ interface ApiErrorPayload {
   error?: {
     code?: string;
     message?: string;
+    details?: Record<string, unknown>;
   };
+  detail?: string;
 }
 
-async function parseErrorMessage(response: Response): Promise<string> {
+async function parseApiError(response: Response): Promise<ApiError> {
   try {
     const data = (await response.json()) as ApiErrorPayload;
     if (data.error?.message) {
-      return data.error.message;
+      return new ApiError(data.error.message, {
+        status: response.status,
+        code: data.error.code ?? `http_${response.status}`,
+        details: data.error.details,
+      });
+    }
+    if (typeof data.detail === "string" && data.detail.trim()) {
+      return new ApiError(data.detail, {
+        status: response.status,
+        code: `http_${response.status}`,
+      });
     }
   } catch {
     // Ignore non-JSON error bodies
   }
-  return `Request failed with status ${response.status}`;
+  return new ApiError(`Request failed with status ${response.status}`, {
+    status: response.status,
+    code: `http_${response.status}`,
+  });
 }
 
 export async function apiFetch<T>(
@@ -104,24 +146,28 @@ export async function apiFetch<T>(
     timeoutMs,
   );
 
-  if (response.status === 401 && auth && tokens?.refresh_token) {
+  if (response.status === 401 && auth && (tokens?.refresh_token || env.useCookieAuth)) {
     const refreshResp = await fetchWithTimeout(
       `${env.apiBaseUrl}/api/v1/auth/refresh`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ refresh_token: tokens.refresh_token }),
+        body: tokens?.refresh_token
+          ? JSON.stringify({ refresh_token: tokens.refresh_token })
+          : undefined,
       },
       timeoutMs,
     );
     if (refreshResp.ok) {
       const nextTokens = (await refreshResp.json()) as TokenPair;
-      saveStoredTokens(nextTokens);
+      if (!env.useCookieAuth) {
+        saveStoredTokens(nextTokens);
+      }
       response = await fetchWithTimeout(
         `${env.apiBaseUrl}/api/v1${path}`,
         {
           ...rest,
-          headers: buildHeaders(nextTokens.access_token),
+          headers: buildHeaders(env.useCookieAuth ? undefined : nextTokens.access_token),
         },
         timeoutMs,
       );
@@ -131,7 +177,7 @@ export async function apiFetch<T>(
   }
 
   if (!response.ok) {
-    throw new Error(await parseErrorMessage(response));
+    throw await parseApiError(response);
   }
 
   if (response.status === 204) {

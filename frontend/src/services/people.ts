@@ -68,6 +68,7 @@ export function recognizeCameraFrame(
 export async function fetchAuthorizedPathBlobUrl(apiPath: string): Promise<string> {
   const tokens = loadStoredTokens();
   const response = await fetch(`${env.apiBaseUrl}${apiPath}`, {
+    credentials: "include",
     headers: tokens?.access_token
       ? { Authorization: `Bearer ${tokens.access_token}` }
       : undefined,

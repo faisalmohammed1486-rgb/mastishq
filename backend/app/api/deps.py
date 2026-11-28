@@ -21,6 +21,7 @@ from app.services.companion_service import CompanionService
 from app.services.contribution_service import CaregiverContributionService
 from app.services.conversation_service import MemoryConversationService
 from app.services.face_pipeline_service import FacePipelineService
+from app.services.google_verifier import GoogleTokenVerifierProtocol
 from app.services.health_service import HealthService
 from app.services.memory_service import MemoryService
 from app.services.narration_service import MemoryNarrationService
@@ -79,12 +80,18 @@ def get_health_service(
     return HealthService(settings=settings)
 
 
+def get_google_verifier(request: Request) -> GoogleTokenVerifierProtocol | None:
+    """Retrieve the configured Google ID-token verifier."""
+    return getattr(request.app.state, "google_verifier", None)
+
+
 def get_auth_service(
     db: Annotated[Session, Depends(get_db)],
     settings: Annotated[Settings, Depends(get_app_settings)],
+    google_verifier: Annotated[GoogleTokenVerifierProtocol | None, Depends(get_google_verifier)],
 ) -> AuthService:
     """Provide an AuthService instance."""
-    return AuthService(db=db, settings=settings)
+    return AuthService(db=db, settings=settings, google_verifier=google_verifier)
 
 
 def get_patient_service(
@@ -205,19 +212,24 @@ def get_conversation_service(
 
 
 def get_current_user(
+    request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
     db: Annotated[Session, Depends(get_db)],
     settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> User:
-    """Authenticate the bearer access token and return the active User."""
-    if credentials is None or not credentials.credentials:
+    """Authenticate Bearer header or HttpOnly access cookie and return the active User."""
+    token = credentials.credentials if credentials and credentials.credentials else None
+    if not token:
+        token = request.cookies.get(settings.access_cookie_name)
+
+    if not token:
         raise AppError(
             message="Authentication credentials were not provided.",
             code="not_authenticated",
             status_code=status.HTTP_401_UNAUTHORIZED,
         )
 
-    claims = decode_token(credentials.credentials, settings, expected_type="access")
+    claims = decode_token(token, settings, expected_type="access")
     user_id = UUID(claims["sub"])
     user = db.scalar(
         select(User).options(joinedload(User.caregiver_profile)).where(User.id == user_id)

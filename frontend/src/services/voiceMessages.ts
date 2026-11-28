@@ -42,6 +42,7 @@ export async function fetchVoiceAudioUrl(
   const response = await fetch(
     `${env.apiBaseUrl}/api/v1${base(patientId)}/${voiceId}/audio`,
     {
+      credentials: "include",
       headers: tokens?.access_token
         ? { Authorization: `Bearer ${tokens.access_token}` }
         : undefined,
@@ -81,6 +82,7 @@ export async function uploadVoiceMessage(
     `${env.apiBaseUrl}/api/v1${base(patientId)}`,
     {
       method: "POST",
+      credentials: "include",
       headers: tokens?.access_token
         ? { Authorization: `Bearer ${tokens.access_token}` }
         : undefined,
