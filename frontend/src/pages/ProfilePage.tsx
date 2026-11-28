@@ -1,10 +1,16 @@
-import { useState, type FormEvent } from "react";
-import { UserCheck, LogOut } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
+import { Check, Copy, KeyRound, LogOut, UserCheck, UserRoundCheck, UserRoundX } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { updateCurrentUser } from "../services/auth";
+import {
+  getPatientSharingInfo,
+  reviewPatientAccessRequest,
+} from "../services/patients";
+import { ApiError } from "../services/apiClient";
+import type { PatientAccessRequest, PatientSharingInfo } from "../types/api";
 
 export function ProfilePage() {
-  const { user, refreshUser, logout } = useAuth();
+  const { user, activePatient, refreshUser, refreshPatients, logout } = useAuth();
   const [fullName, setFullName] = useState(user?.full_name ?? "");
   const [relationshipTitle, setRelationshipTitle] = useState(
     user?.caregiver_profile?.relationship_title ?? "",
@@ -14,6 +20,42 @@ export function ProfilePage() {
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [sharingInfo, setSharingInfo] = useState<PatientSharingInfo | null>(null);
+  const [sharingLoading, setSharingLoading] = useState(false);
+  const [sharingError, setSharingError] = useState<string | null>(null);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [reviewingRequestId, setReviewingRequestId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSharingInfo(null);
+    setSharingError(null);
+    setCopiedCode(false);
+    if (!activePatient) {
+      setSharingLoading(false);
+      return;
+    }
+
+    let active = true;
+    setSharingLoading(true);
+    setSharingError(null);
+    void getPatientSharingInfo(activePatient.id)
+      .then((info) => {
+        if (active) setSharingInfo(info);
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        setSharingInfo(null);
+        if (!(err instanceof ApiError && err.status === 403)) {
+          setSharingError(err instanceof Error ? err.message : "Could not load patient sharing.");
+        }
+      })
+      .finally(() => {
+        if (active) setSharingLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activePatient?.id]);
 
   if (!user) {
     return null;
@@ -37,6 +79,42 @@ export function ProfilePage() {
       setError(err instanceof Error ? err.message : "Failed to update profile.");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleReviewAccessRequest = async (
+    request: PatientAccessRequest,
+    decision: "approved" | "rejected",
+  ) => {
+    if (!activePatient) return;
+    setReviewingRequestId(request.id);
+    setSharingError(null);
+    try {
+      await reviewPatientAccessRequest(activePatient.id, request.id, decision);
+      const updatedInfo = await getPatientSharingInfo(activePatient.id);
+      setSharingInfo(updatedInfo);
+      if (decision === "approved") {
+        setFeedback(`${request.requester_name} now has contributor access.`);
+        await refreshPatients();
+      } else {
+        setFeedback(`Access request from ${request.requester_name} was declined.`);
+      }
+    } catch (err) {
+      setSharingError(err instanceof Error ? err.message : "Could not review this request.");
+    } finally {
+      setReviewingRequestId(null);
+    }
+  };
+
+  const handleCopyShareCode = async () => {
+    if (!sharingInfo) return;
+    setSharingError(null);
+    try {
+      await navigator.clipboard.writeText(sharingInfo.share_code);
+      setCopiedCode(true);
+      window.setTimeout(() => setCopiedCode(false), 2000);
+    } catch {
+      setSharingError("Clipboard access failed. Select and copy the code manually.");
     }
   };
 
@@ -134,6 +212,104 @@ export function ProfilePage() {
           </button>
         </form>
       </section>
+
+      {sharingLoading && (
+        <p className="rounded-2xl bg-sky-50 px-5 py-4 text-sm text-sky-900">
+          Loading patient sharing information...
+        </p>
+      )}
+      {sharingError && (
+        <p role="alert" className="rounded-2xl bg-rose-50 px-5 py-4 text-sm text-rose-800">
+          {sharingError}
+        </p>
+      )}
+      {sharingInfo && (
+        <section className="space-y-6 rounded-3xl border border-sky-200 bg-white p-7 shadow-sm sm:p-8">
+          <div className="flex items-start gap-3">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-sky-50 text-sky-800">
+              <KeyRound className="h-6 w-6" aria-hidden="true" />
+            </div>
+            <div>
+              <h2 className="text-xl font-bold text-slate-900">
+                Permanent family code for {sharingInfo.patient_name}
+              </h2>
+              <p className="mt-1 text-sm leading-relaxed text-slate-600">
+                Share this code with family members so they can request contributor access. It does
+                not give access by itself; you or a primary caregiver must approve each request.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <code className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 font-mono text-lg font-bold tracking-wider text-sky-900">
+              {sharingInfo.share_code}
+            </code>
+            <button
+              type="button"
+              onClick={() => void handleCopyShareCode()}
+              className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-sky-700 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-800"
+            >
+              {copiedCode ? (
+                <Check className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Copy className="h-4 w-4" aria-hidden="true" />
+              )}
+              {copiedCode ? "Copied" : "Copy code"}
+            </button>
+          </div>
+
+          <div className="border-t border-slate-200 pt-5">
+            <h3 className="inline-flex items-center gap-2 text-lg font-semibold text-slate-900">
+              <UserCheck className="h-5 w-5 text-sky-700" aria-hidden="true" />
+              Family access requests
+            </h3>
+            {sharingInfo.access_requests.filter((request) => request.status === "pending").length ===
+            0 ? (
+              <p className="mt-3 rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-600">
+                No pending access requests.
+              </p>
+            ) : (
+              <div className="mt-4 space-y-3">
+                {sharingInfo.access_requests
+                  .filter((request) => request.status === "pending")
+                  .map((request) => (
+                    <div
+                      key={request.id}
+                      className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-sky-100 bg-sky-50/60 p-4"
+                    >
+                      <div>
+                        <p className="font-semibold text-slate-900">{request.requester_name}</p>
+                        <p className="text-sm text-slate-600">
+                          {request.requester_email} · {request.relationship_label}
+                        </p>
+                      </div>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          disabled={reviewingRequestId === request.id}
+                          onClick={() => void handleReviewAccessRequest(request, "approved")}
+                          className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-sky-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-sky-800 disabled:opacity-60"
+                        >
+                          <UserRoundCheck className="h-4 w-4" aria-hidden="true" />
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          disabled={reviewingRequestId === request.id}
+                          onClick={() => void handleReviewAccessRequest(request, "rejected")}
+                          className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-rose-200 bg-white px-3.5 py-2 text-sm font-semibold text-rose-800 hover:bg-rose-50 disabled:opacity-60"
+                        >
+                          <UserRoundX className="h-4 w-4" aria-hidden="true" />
+                          Decline
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

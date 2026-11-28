@@ -144,13 +144,13 @@ export function App() {
             onClick={() => setRoute("landing")}
             className="flex items-center gap-3 text-left"
           >
-            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-teal-50 ring-1 ring-teal-200">
-              <span className="text-xl font-bold text-teal-700" aria-hidden="true">
+            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-sky-50 ring-1 ring-sky-200">
+              <span className="text-xl font-bold text-sky-700" aria-hidden="true">
                 M
               </span>
             </div>
             <div>
-              <h1 className="text-lg font-bold tracking-tight text-white">{env.appName}</h1>
+              <h1 className="text-lg font-bold tracking-tight text-slate-900">{env.appName}</h1>
               <p className="text-xs text-slate-600">
                 {activePatient
                   ? `Active Patient: ${activePatient.display_name}`
@@ -172,8 +172,8 @@ export function App() {
                   onClick={() => setRoute(item.id)}
                   className={`inline-flex min-h-11 items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
                     isActive
-                      ? "bg-teal-700 text-white shadow-sm"
-                      : "border border-slate-200 bg-white text-slate-700 hover:border-teal-300 hover:bg-teal-50"
+                      ? "bg-sky-700 text-white shadow-sm"
+                      : "border border-slate-200 bg-white text-slate-700 hover:border-sky-300 hover:bg-sky-50"
                   }`}
                 >
                   <Icon className="h-4 w-4" aria-hidden="true" />

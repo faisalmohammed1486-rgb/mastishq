@@ -25,7 +25,6 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-import pytest
 from fastapi.testclient import TestClient
 from qdrant_client import QdrantClient
 
@@ -33,7 +32,6 @@ from app.core.config import Settings
 from app.main import create_app
 from app.repositories.init_db import init_database
 from app.services.face_pipeline_service import DetectedFace
-from app.services.narration_service import NarrationLLMClient
 from app.services.object_detector_service import RawObjectDetection
 
 # ---------------------------------------------------------------------------
@@ -88,7 +86,13 @@ class _StubConversationLLM:
 # ---------------------------------------------------------------------------
 
 
-def _register(c: TestClient, email: str, *, role: str = "caregiver", full_name: str = "Test User") -> dict:
+def _register(
+    c: TestClient,
+    email: str,
+    *,
+    role: str = "caregiver",
+    full_name: str = "Test User",
+) -> dict:
     r = c.post(
         "/api/v1/auth/register",
         json={"email": email, "password": "Password123!", "full_name": full_name, "role": role},
@@ -306,10 +310,16 @@ class TestScenario03KnownPersonRecognition:
             assert fm.status_code == 201
             person_id = fm.json()["id"]
 
-            c.put(f"/api/v1/patients/{pid}/people/{person_id}/consent", headers=h, json={"status": "granted"})
+            c.put(
+                f"/api/v1/patients/{pid}/people/{person_id}/consent",
+                headers=h,
+                json={"status": "granted"},
+            )
 
             emb = _unit_vector(512, 12)
-            analyzer.next_faces = [DetectedFace(bbox=(70, 70, 230, 230), det_score=0.98, embedding=emb)]
+            analyzer.next_faces = [
+                DetectedFace(bbox=(70, 70, 230, 230), det_score=0.98, embedding=emb)
+            ]
             c.post(
                 f"/api/v1/patients/{pid}/people/{person_id}/enroll",
                 headers=h,
@@ -374,7 +384,8 @@ class TestScenario04UnknownPersonSafety:
             assert r.status_code == 200, r.text
             # Must never return "recognized" when no enrolled people exist
             assert r.json()["status"] != "recognized", (
-                f"False positive: system returned 'recognized' with no enrolled people. Response: {r.json()}"
+                "False positive: system returned 'recognized' with no enrolled people. "
+                f"Response: {r.json()}"
             )
 
 

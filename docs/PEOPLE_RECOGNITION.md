@@ -7,10 +7,18 @@ Masthishq's **People Memory** system assists individuals living with dementia by
 - **Non-Proof Boundary:** Face recognition is a probabilistic memory aid—never proof of legal identity, authorization, or trustworthiness. Every recognition response includes an explicit safety notice.
 - **Opt-In Biometrics:** `face_recognition` patient consent starts ungranted. Both patient-level `face_recognition` consent and per-person `enrollment_consent_status == "granted"` are required before biometric embeddings are stored or matched.
 - **Minimal Frame Retention:** Live camera recognition frames (`POST /api/v1/patients/{patient_id}/people/recognize`) are decoded and analyzed strictly in memory (`frame_retained: false`) and are never written to object storage or PostgreSQL.
+- **Patient-Controlled Camera:** Patient mode only analyzes frames after the patient starts the camera. It checks every few seconds, speaks a verified familiar person's introduction once while they remain in view, and stops when the camera is stopped or face-recognition consent is revoked. Unknown and uncertain people are not announced.
+
+## 2. Caregiver Setup and Patient Use
+
+1. A caregiver requests access with the patient's permanent share code and waits for patient or primary-caregiver approval.
+2. In caregiver mode, an authorized caregiver adds a family member's name, relationship, and optional note, then uploads clear enrollment photos.
+3. The patient or a primary caregiver grants biometric consent. A primary caregiver verifies the family profile; recognition only uses consented, verified profiles.
+4. In patient mode, start the camera to hear an introduction such as "Hello! This is Rahul, your son." Camera frames are processed for recognition but are not stored. If spoken output is unavailable, the introduction remains visible on screen.
 
 ---
 
-## 2. The 9-Step Recognition Pipeline
+## 3. The 9-Step Recognition Pipeline
 
 Implemented in `backend/app/services/face_pipeline_service.py` and `backend/app/services/people_service.py`:
 
@@ -26,7 +34,7 @@ Implemented in `backend/app/services/face_pipeline_service.py` and `backend/app/
 
 ---
 
-## 3. Threshold Calibration Process
+## 4. Threshold Calibration Process
 
 Thresholds are **never** treated as arbitrary constants:
 - `POST /api/v1/patients/{patient_id}/people/calibrate-threshold` (`backend/app/services/face_calibration.py`) accepts sets of genuine (same-person) and impostor (different-person) cosine similarity scores.
@@ -34,7 +42,7 @@ Thresholds are **never** treated as arbitrary constants:
 
 ---
 
-## 4. Consent Revocation & Embedding Deletion
+## 5. Consent Revocation & Embedding Deletion
 
 - **Per-Person Revocation:** `PUT /api/v1/patients/{patient_id}/people/{person_id}/consent` (`status="revoked"`) immediately deletes that person's vectors from Qdrant and wipes `FaceEmbeddingRecord.embedding_vector`.
 - **Biometric Deletion:** `DELETE /api/v1/patients/{patient_id}/people/{person_id}/biometrics` deletes all face embeddings and stored enrollment photographs.
@@ -42,9 +50,9 @@ Thresholds are **never** treated as arbitrary constants:
 
 ---
 
-## 5. Known Limitations
+## 6. Known Limitations
 
 1. **Lighting & Camera Quality:** Severe backlighting, motion blur, or low resolution degrades recognition accuracy; quality gates intentionally reject such frames as `"poor_quality"` rather than guessing.
 2. **Similar-Looking Relatives:** Twins or closely resembling family members can produce close cosine scores; the ambiguity margin safely returns `"uncertain"` so a caregiver can confirm.
 3. **Occlusion & Extreme Angles:** Masks, sunglasses, or extreme profile poses (>45°) reduce landmark confidence and may fall back to `"unknown"` or `"poor_quality"`.
-4. **Runtime Model Weights:** Live InsightFace inference requires installing the optional `vision` extra (`uv sync --extra vision`) and downloading the configured `INSIGHTFACE_MODEL` (`buffalo_l`) weights; if absent, recognition returns `503 Service Unavailable` cleanly.
+4. **Runtime Model Weights:** Live InsightFace inference requires installing the optional `face-recognition` extra (`uv sync --extra face-recognition`) and downloading the configured `INSIGHTFACE_MODEL` (`buffalo_l`) weights; if absent, recognition returns `503 Service Unavailable` cleanly.

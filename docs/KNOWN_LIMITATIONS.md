@@ -12,8 +12,8 @@ This document is an honest record of features that are architecturally complete 
 ### InsightFace (Face Recognition)
 
 - **What**: The `buffalo_l` model package (~300 MB) must be downloaded from the InsightFace model repository at runtime.
-- **Impact**: Face recognition does not function until the download completes. First startup will take several minutes depending on network speed.
-- **Mitigation**: Pre-download the model to `~/.insightface/models/buffalo_l/` before starting the application. See `docs/DEPLOYMENT_GUIDE.md`.
+- **Impact**: The first face-recognition request can take several minutes while the model downloads. An internet connection is required for this first use.
+- **Mitigation**: Docker Compose installs the optional face-recognition dependencies and persists the model cache in the `mastishq_face_models` volume. For host-based development, install them with `uv sync --extra dev --extra face-recognition`.
 
 ### YOLOv8n (Object Detection)
 
@@ -33,10 +33,11 @@ This document is an honest record of features that are architecturally complete 
 
 ### Groq API
 
-- **What**: Conversational AI, speech-to-text, and text-to-speech require a valid Groq API key.
-- **Impact**: All AI conversation features return a 503 error if `GROQ_API_KEY` is not set.
+- **What**: Groq-backed speech-to-text and optional language-model responses require a valid API key.
+- **Impact**: Features that need Groq are unavailable without a key; grounded conversation and
+  narration have deterministic fallback behavior. Browser text-to-speech does not require Groq.
 - **Configuration**: Set `GROQ_API_KEY` in `.env`.
-- **Alternative**: The application is architecturally modular — a different LLM provider can be substituted by implementing the `LLMProvider` interface.
+- **Alternative**: Provider integrations are isolated behind service interfaces.
 
 ### Qdrant Vector Database
 
@@ -49,17 +50,19 @@ This document is an honest record of features that are architecturally complete 
 
 - **What**: Production requires a PostgreSQL 15+ database.
 - **Impact**: SQLite is used in tests only; it does not support all PostgreSQL features.
-- **Configuration**: Set `DATABASE_URL=postgresql+asyncpg://user:pass@host/db` in `.env`.
+- **Configuration**: Set `DATABASE_URL=postgresql+psycopg://user:pass@host/db` in `.env`.
 
 ---
 
 ## 3. Security Limitations
 
-### No Rate Limiting
+### No Distributed or General API Rate Limiting
 
-- **What**: The API has no request-rate limiting middleware.
-- **Impact**: The login endpoint is vulnerable to brute-force password attacks. The recognition endpoint could be abused to trigger expensive model inference.
-- **Planned fix**: Add `slowapi` middleware or configure nginx rate limiting.
+- **What**: Authentication endpoints have an in-process rate limiter, but general API routes are not
+  rate-limited and the authentication counters are not shared across workers or replicas.
+- **Impact**: Deployments with multiple workers or replicas need an edge/shared limiter to enforce
+  consistent limits, especially for expensive model inference routes.
+- **Mitigation**: Configure rate limiting at the reverse proxy or use a shared rate-limit backend.
 
 ### No Brute-Force Lockout
 
@@ -103,7 +106,7 @@ This document is an honest record of features that are architecturally complete 
 - **Impact**: Not suitable for multi-server deployments or cloud hosting without a shared volume.
 - **Planned fix**: Replace `LocalObjectStorage` with an S3-compatible adapter.
 
-### SQLite (Tests Only)
+### SQLite (Development and Tests)
 
 - Alembic migrations use `batch_alter_table` for SQLite compatibility in tests.
 - Some PostgreSQL-specific features (e.g., `JSONB` indexing) are not tested.

@@ -205,7 +205,7 @@ export default function PatientHomePage({ setRoute }: PatientHomePageProps) {
   if (loading) {
     return (
       <div className="flex flex-col items-center justify-center gap-4 py-20 text-slate-600">
-        <Loader2 className="h-8 w-8 animate-spin text-teal-700" />
+        <Loader2 className="h-8 w-8 animate-spin text-sky-700" />
         <p>Loading Masthishq…</p>
       </div>
     );
@@ -221,7 +221,7 @@ export default function PatientHomePage({ setRoute }: PatientHomePageProps) {
         <p className="text-red-800">{error}</p>
         <button
           type="button"
-          className="mt-4 min-h-14 rounded-xl bg-teal-700 px-6 py-3 text-base font-semibold text-white hover:bg-teal-800"
+          className="mt-4 min-h-14 rounded-xl bg-sky-700 px-6 py-3 text-base font-semibold text-white hover:bg-sky-800"
           onClick={() => {
             setLoading(true);
             setError(null);
@@ -258,12 +258,12 @@ export default function PatientHomePage({ setRoute }: PatientHomePageProps) {
     <div className="mx-auto max-w-[1360px] space-y-8">
       <section className="flex flex-col justify-between gap-6 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8 lg:flex-row lg:items-center">
         <div className="flex items-center gap-5">
-          <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-teal-50 text-teal-800 sm:h-20 sm:w-20">
+          <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-sky-50 text-sky-800 sm:h-20 sm:w-20">
             <HeartHandshake className="h-9 w-9" aria-hidden="true" />
           </div>
           <div>
-            <p className="mb-1 flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-teal-800">
-              <span className="h-2.5 w-2.5 rounded-full bg-teal-700" />
+            <p className="mb-1 flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-sky-800">
+              <span className="h-2.5 w-2.5 rounded-full bg-sky-700" />
               Patient Assistive Mode
             </p>
             <h2 className="text-2xl font-bold tracking-tight text-slate-950 sm:text-4xl">
@@ -340,11 +340,11 @@ export default function PatientHomePage({ setRoute }: PatientHomePageProps) {
 
       {/* Consent note */}
       {status && Object.values(status.feature_availability).some((v) => !v) && (
-        <p className="rounded-2xl bg-teal-50 px-5 py-4 text-center text-sm text-teal-950">
+        <p className="rounded-2xl bg-sky-50 px-5 py-4 text-center text-sm text-sky-950">
           Features shown as locked require additional consent grants. Visit{" "}
           <button
             type="button"
-            className="font-semibold text-teal-800 underline underline-offset-2"
+            className="font-semibold text-sky-800 underline underline-offset-2"
             onClick={() => setRoute("permissions")}
           >
             Permissions
@@ -373,9 +373,9 @@ function FeatureCard({ tile, available, onNavigate, featured = false }: FeatureC
     <button
       type="button"
       onClick={onNavigate}
-      className={`group relative flex ${featured ? "min-h-[21rem] sm:min-h-[25rem]" : "min-h-48"} flex-col items-start justify-between gap-5 rounded-3xl border bg-white p-6 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md sm:p-8 focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-700 ${
+      className={`group relative flex ${featured ? "min-h-[21rem] sm:min-h-[25rem]" : "min-h-48"} flex-col items-start justify-between gap-5 rounded-3xl border bg-white p-6 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md sm:p-8 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 ${
         available
-          ? "border-slate-200 hover:border-teal-300"
+          ? "border-slate-200 hover:border-sky-300"
           : "border-slate-200 bg-slate-100/80 opacity-90"
       }`}
       aria-disabled={!available}
@@ -384,7 +384,7 @@ function FeatureCard({ tile, available, onNavigate, featured = false }: FeatureC
       <span
         className={`flex ${featured ? "h-16 w-16" : "h-14 w-14"} items-center justify-center rounded-2xl ${
           available
-            ? "bg-teal-50 text-teal-800"
+            ? "bg-sky-50 text-sky-800"
             : "bg-slate-200 text-slate-600"
         }`}
       >

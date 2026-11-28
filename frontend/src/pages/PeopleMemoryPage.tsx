@@ -14,12 +14,14 @@ import { AuthorizedImage } from "../components/AuthorizedImage";
 import { useAuth } from "../context/AuthContext";
 import {
   createFamilyMember,
+  listPatientCaregivers,
   listPatientConsents,
   updatePatientConsent,
 } from "../services/patients";
 import {
   deletePersonBiometrics,
   enrollPersonPhotos,
+  getNewPersonIntroduction,
   listPeople,
   recognizeCameraFrame,
   updatePersonEnrollmentConsent,
@@ -33,6 +35,10 @@ export function PeopleMemoryPage() {
   const [faceConsent, setFaceConsent] = useState<ConsentRecord | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [speechNotice, setSpeechNotice] = useState<string | null>(null);
+  const [canManageFamily, setCanManageFamily] = useState(false);
+  const [canManageEnrollmentConsent, setCanManageEnrollmentConsent] = useState(false);
+  const [canVerifyPeople, setCanVerifyPeople] = useState(false);
 
   // Add family member form
   const [fullName, setFullName] = useState("");
@@ -49,26 +55,97 @@ export function PeopleMemoryPage() {
   const [cameraActive, setCameraActive] = useState(false);
   const [recognizing, setRecognizing] = useState(false);
   const [recognitionResult, setRecognitionResult] = useState<RecognitionResponse | null>(null);
+  const announcedPersonIdRef = useRef<string | null>(null);
+  const missingFaceFramesRef = useRef(0);
 
-  const isCaregiverOrAdmin = user?.role === "caregiver" || user?.role === "administrator";
+  const isPatientMode = user?.role === "patient";
+  const isAdministrator = user?.role === "administrator";
 
   const loadDirectory = useCallback(async () => {
     if (!activePatient) return;
     setLoading(true);
     setError(null);
     try {
-      const [dir, consents] = await Promise.all([
+      const [dir, consents, caregivers] = await Promise.all([
         listPeople(activePatient.id),
         listPatientConsents(activePatient.id),
+        user?.role === "caregiver"
+          ? listPatientCaregivers(activePatient.id)
+          : Promise.resolve([]),
       ]);
       setPeople(dir);
       setFaceConsent(consents.find((c) => c.scope === "face_recognition") ?? null);
+      const relationship = caregivers.find(
+        (caregiver) => caregiver.caregiver_user_id === user?.id && caregiver.status === "active",
+      );
+      const isPrimary = relationship?.permission_level === "primary";
+      setCanManageFamily(
+        isAdministrator ||
+          (relationship?.can_manage_memories === true &&
+            (relationship.permission_level === "primary" ||
+              relationship.permission_level === "contributor")),
+      );
+      setCanManageEnrollmentConsent(
+        isAdministrator ||
+          user?.role === "patient" ||
+          isPrimary ||
+          relationship?.can_manage_consents === true,
+      );
+      setCanVerifyPeople(isAdministrator || isPrimary);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to load People Memory.");
     } finally {
       setLoading(false);
     }
-  }, [activePatient]);
+  }, [activePatient, isAdministrator, user]);
+
+  const runRecognition = useCallback(
+    async (blob: Blob, filename: string): Promise<RecognitionResponse | null> => {
+      if (!activePatient) return null;
+      setRecognizing(true);
+      setError(null);
+      try {
+        return await recognizeCameraFrame(activePatient.id, blob, filename);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Recognition request failed.");
+        return null;
+      } finally {
+        setRecognizing(false);
+      }
+    },
+    [activePatient],
+  );
+
+  const speakIntroduction = useCallback((introduction: string) => {
+    if (
+      typeof window === "undefined" ||
+      !("speechSynthesis" in window) ||
+      typeof SpeechSynthesisUtterance === "undefined"
+    ) {
+      setSpeechNotice("Spoken introductions are unavailable in this browser. Read the text on screen.");
+      return;
+    }
+
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(introduction);
+    utterance.rate = 0.9;
+    utterance.onerror = (event) => {
+      if (event.error !== "canceled" && event.error !== "interrupted") {
+        setSpeechNotice("The introduction could not be played. Read the text on screen.");
+      }
+    };
+    setSpeechNotice(null);
+    window.speechSynthesis.speak(utterance);
+  }, []);
+
+  const stopCamera = useCallback(() => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+    window.speechSynthesis?.cancel();
+    setCameraActive(false);
+  }, []);
 
   useEffect(() => {
     void loadDirectory();
@@ -79,23 +156,18 @@ export function PeopleMemoryPage() {
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((track) => track.stop());
       }
+      window.speechSynthesis?.cancel();
     };
   }, []);
-
-  if (!activePatient) {
-    return (
-      <div className="rounded-3xl border border-navy-700/80 bg-navy-850/90 p-8 text-center text-slate-300">
-        Select or create a patient profile to open People Memory.
-      </div>
-    );
-  }
 
   const faceConsentGranted = faceConsent?.status === "granted";
 
   const handleTogglePatientConsent = async () => {
+    if (!activePatient || !canManageEnrollmentConsent) return;
     setError(null);
     try {
       const nextStatus = faceConsentGranted ? "revoked" : "granted";
+      if (nextStatus === "revoked") stopCamera();
       await updatePatientConsent(activePatient.id, "face_recognition", nextStatus);
       setRecognitionResult(null);
       await loadDirectory();
@@ -104,8 +176,85 @@ export function PeopleMemoryPage() {
     }
   };
 
+  useEffect(() => {
+    if (!cameraActive || !isPatientMode || !faceConsentGranted || !activePatient) return;
+
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const scanNextFrame = async () => {
+      if (stopped) return;
+      const video = videoRef.current;
+      if (!video || video.readyState < 2 || video.videoWidth === 0) {
+        timer = setTimeout(() => void scanNextFrame(), 500);
+        return;
+      }
+
+      const canvas = document.createElement("canvas");
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const context = canvas.getContext("2d");
+      if (!context) {
+        setError("Camera frame could not be prepared for recognition.");
+        timer = setTimeout(() => void scanNextFrame(), 3000);
+        return;
+      }
+      context.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, "image/jpeg", 0.85),
+      );
+      if (stopped) return;
+      if (!blob) {
+        setError("Camera frame could not be captured. Try stopping and restarting the camera.");
+        timer = setTimeout(() => void scanNextFrame(), 3000);
+        return;
+      }
+
+      const result = await runRecognition(blob, "camera_frame.jpg");
+      if (stopped) return;
+      if (result) {
+        setRecognitionResult(result);
+        if (result.status === "recognized" && result.person) {
+          missingFaceFramesRef.current = 0;
+          const introduction = getNewPersonIntroduction(
+            result,
+            announcedPersonIdRef.current,
+          );
+          if (introduction) {
+            announcedPersonIdRef.current = result.person.id;
+            speakIntroduction(introduction);
+          }
+        } else {
+          missingFaceFramesRef.current += 1;
+          if (missingFaceFramesRef.current >= 3) announcedPersonIdRef.current = null;
+        }
+      }
+      timer = setTimeout(() => void scanNextFrame(), result ? 2500 : 5000);
+    };
+
+    announcedPersonIdRef.current = null;
+    missingFaceFramesRef.current = 0;
+    void scanNextFrame();
+    return () => {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+      window.speechSynthesis?.cancel();
+      announcedPersonIdRef.current = null;
+      missingFaceFramesRef.current = 0;
+    };
+  }, [
+    activePatient,
+    cameraActive,
+    faceConsentGranted,
+    isPatientMode,
+    runRecognition,
+    speakIntroduction,
+  ]);
+
   const handleAddPerson = async (event: FormEvent) => {
     event.preventDefault();
+    if (!activePatient || !canManageFamily) return;
     setCreating(true);
     setError(null);
     try {
@@ -126,6 +275,7 @@ export function PeopleMemoryPage() {
   };
 
   const handleTogglePersonConsent = async (person: PersonProfile) => {
+    if (!activePatient || !canManageEnrollmentConsent) return;
     setError(null);
     try {
       const next = person.enrollment_consent_status === "granted" ? "revoked" : "granted";
@@ -137,6 +287,7 @@ export function PeopleMemoryPage() {
   };
 
   const handleVerifyPerson = async (personId: string) => {
+    if (!activePatient || !canVerifyPeople) return;
     setError(null);
     try {
       await verifyPerson(activePatient.id, personId, "verified");
@@ -147,6 +298,7 @@ export function PeopleMemoryPage() {
   };
 
   const handleEnrollFiles = async (personId: string, event: ChangeEvent<HTMLInputElement>) => {
+    if (!activePatient || !canManageFamily) return;
     const fileList = event.target.files;
     if (!fileList || fileList.length === 0) return;
     setEnrollingId(personId);
@@ -163,6 +315,7 @@ export function PeopleMemoryPage() {
   };
 
   const handleDeleteBiometrics = async (personId: string) => {
+    if (!activePatient || !canManageEnrollmentConsent) return;
     setError(null);
     try {
       await deletePersonBiometrics(activePatient.id, personId);
@@ -184,53 +337,17 @@ export function PeopleMemoryPage() {
       }
       setCameraActive(true);
     } catch {
-      setError("Camera unavailable or permission denied. You can still upload a photo to test.");
+      setError("Camera unavailable or permission denied. Check browser camera permissions and try again.");
     }
   };
 
-  const stopCamera = () => {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((track) => track.stop());
-      streamRef.current = null;
-    }
-    setCameraActive(false);
-  };
-
-  const captureAndRecognize = async () => {
-    if (!videoRef.current) return;
-    const canvas = document.createElement("canvas");
-    canvas.width = videoRef.current.videoWidth || 640;
-    canvas.height = videoRef.current.videoHeight || 480;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
-
-    const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, "image/jpeg", 0.9),
+  if (!activePatient) {
+    return (
+      <div className="rounded-3xl border border-navy-700/80 bg-navy-850/90 p-8 text-center text-slate-300">
+        Select or create a patient profile to open People Memory.
+      </div>
     );
-    if (!blob) return;
-    await runRecognition(blob, "camera_snapshot.jpg");
-  };
-
-  const handleUploadFrame = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    await runRecognition(file, file.name);
-    event.target.value = "";
-  };
-
-  const runRecognition = async (blob: Blob, filename: string) => {
-    setRecognizing(true);
-    setError(null);
-    try {
-      const result = await recognizeCameraFrame(activePatient.id, blob, filename);
-      setRecognitionResult(result);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Recognition request failed.");
-    } finally {
-      setRecognizing(false);
-    }
-  };
+  }
 
   return (
     <div className="space-y-8">
@@ -243,28 +360,35 @@ export function PeopleMemoryPage() {
             </div>
             <div>
               <h2 className="text-2xl font-bold text-white">
-                People Memory & Consent — {activePatient.display_name}
+                {isPatientMode ? "People Memory" : "Caregiver Family Setup"} —{" "}
+                {activePatient.display_name}
               </h2>
               <p className="mt-1 text-sm text-slate-300">
-                Opt-in face recognition helps introduce enrolled family members. Revoking consent
-                immediately deletes all stored face embeddings.
+                Add trusted family details and photos here. Patient camera recognition only runs
+                with consent and while the camera is on.
               </p>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => void handleTogglePatientConsent()}
-            className={`min-h-12 rounded-xl px-5 text-sm font-semibold transition ${
-              faceConsentGranted
-                ? "border border-emerald-400/40 bg-emerald-500/20 text-emerald-100 hover:bg-rose-500/25 hover:text-rose-100"
-                : "bg-violet-500 text-white hover:bg-violet-400"
-            }`}
-          >
-            {faceConsentGranted
-              ? "Face Recognition Enabled (Click to Revoke)"
-              : "Enable Face Recognition Consent"}
-          </button>
+          {canManageEnrollmentConsent ? (
+            <button
+              type="button"
+              onClick={() => void handleTogglePatientConsent()}
+              className={`min-h-12 rounded-xl px-5 text-sm font-semibold transition ${
+                faceConsentGranted
+                  ? "border border-emerald-400/40 bg-emerald-500/20 text-emerald-100 hover:bg-rose-500/25 hover:text-rose-100"
+                  : "bg-violet-500 text-white hover:bg-violet-400"
+              }`}
+            >
+              {faceConsentGranted
+                ? "Face Recognition Enabled (Click to Revoke)"
+                : "Enable Face Recognition Consent"}
+            </button>
+          ) : (
+            <p className="text-sm text-slate-300">
+              Face-recognition consent is managed by the patient or a primary caregiver.
+            </p>
+          )}
         </div>
       </section>
 
@@ -276,17 +400,27 @@ export function PeopleMemoryPage() {
           {error}
         </div>
       )}
+      {speechNotice && (
+        <p role="status" className="rounded-xl bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
+          {speechNotice}
+        </p>
+      )}
 
       {/* Camera & Recognition Panel */}
-      <section className="grid gap-6 lg:grid-cols-2">
+      {isPatientMode && (
+        <section className="grid gap-6 lg:grid-cols-2">
         <div className="space-y-4 rounded-3xl border border-navy-700/80 bg-navy-850/90 p-6 shadow-xl">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
               <Camera className="h-5 w-5 text-violet-300" aria-hidden="true" />
-              <h3 className="text-lg font-semibold text-white">Camera Recognition</h3>
+              <h3 className="text-lg font-semibold text-white">Patient Camera</h3>
             </div>
-            <span className="text-xs text-slate-400">Frames processed in memory only</span>
+            <span className="text-xs text-slate-400">Frames are not stored</span>
           </div>
+          <p className="text-sm text-slate-300">
+            While the camera is on, it checks for a verified familiar person every few seconds and
+            speaks their name and relationship once. Unknown or uncertain faces are not announced.
+          </p>
 
           <div className="overflow-hidden rounded-2xl border border-navy-700 bg-navy-950">
             <video
@@ -299,7 +433,7 @@ export function PeopleMemoryPage() {
             {!cameraActive && (
               <div className="flex aspect-video flex-col items-center justify-center gap-2 p-6 text-center text-sm text-slate-400">
                 <Camera className="h-8 w-8 text-violet-300/60" aria-hidden="true" />
-                <span>Start camera or upload a snapshot to recognize an enrolled person.</span>
+                <span>Start the camera when the patient is ready to identify someone nearby.</span>
               </div>
             )}
           </div>
@@ -312,18 +446,13 @@ export function PeopleMemoryPage() {
                 onClick={() => void startCamera()}
                 className="min-h-11 rounded-xl bg-violet-500 px-4 text-sm font-semibold text-white hover:bg-violet-400 disabled:opacity-50"
               >
-                Start Camera
+                Start Camera & Introductions
               </button>
             ) : (
               <>
-                <button
-                  type="button"
-                  disabled={recognizing || !faceConsentGranted}
-                  onClick={() => void captureAndRecognize()}
-                  className="min-h-11 rounded-xl bg-violet-500 px-4 text-sm font-semibold text-white hover:bg-violet-400 disabled:opacity-50"
-                >
-                  {recognizing ? "Checking..." : "Identify Person"}
-                </button>
+                <span className="inline-flex min-h-11 items-center text-sm text-emerald-200" aria-live="polite">
+                  {recognizing ? "Checking who is nearby..." : "Listening for a familiar face"}
+                </span>
                 <button
                   type="button"
                   onClick={stopCamera}
@@ -334,21 +463,6 @@ export function PeopleMemoryPage() {
               </>
             )}
 
-            <label
-              className={`inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-violet-400/40 bg-violet-500/15 px-4 text-sm font-semibold text-violet-100 hover:bg-violet-500/25 ${
-                !faceConsentGranted ? "pointer-events-none opacity-50" : ""
-              }`}
-            >
-              <Upload className="h-4 w-4" aria-hidden="true" />
-              <span>Check Photo File</span>
-              <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                disabled={!faceConsentGranted || recognizing}
-                onChange={(e) => void handleUploadFrame(e)}
-                className="hidden"
-              />
-            </label>
           </div>
         </div>
 
@@ -384,6 +498,13 @@ export function PeopleMemoryPage() {
                 <p className="text-xl font-semibold text-white">
                   {recognitionResult.introduction}
                 </p>
+                <button
+                  type="button"
+                  onClick={() => speakIntroduction(recognitionResult.introduction)}
+                  className="min-h-10 rounded-xl border border-emerald-400/40 px-4 text-sm font-semibold text-emerald-100"
+                >
+                  Repeat introduction
+                </button>
 
                 {recognitionResult.relevant_memories.length > 0 && (
                   <div className="space-y-2 border-t border-emerald-400/20 pt-3">
@@ -426,7 +547,8 @@ export function PeopleMemoryPage() {
             )}
           </div>
         </div>
-      </section>
+        </section>
+      )}
 
       {/* Family Member Directory & Multi-Photo Enrollment */}
       <section className="space-y-6 rounded-3xl border border-navy-700/80 bg-navy-850/90 p-6 shadow-xl sm:p-8">
@@ -440,7 +562,8 @@ export function PeopleMemoryPage() {
           </div>
         </div>
 
-        {isCaregiverOrAdmin && (
+        {canManageFamily && (
+          <>
           <form
             onSubmit={(e) => void handleAddPerson(e)}
             className="grid gap-4 rounded-2xl border border-navy-700 bg-navy-900/80 p-5 sm:grid-cols-3"
@@ -479,6 +602,12 @@ export function PeopleMemoryPage() {
               </button>
             </div>
           </form>
+          <p className="text-sm text-slate-300">
+            Add the person and their relationship, then upload clear photos. The patient or a
+            primary caregiver must grant enrollment consent, and a primary caregiver must verify
+            the profile before the patient camera can introduce them.
+          </p>
+          </>
         )}
 
         {loading ? (
@@ -536,19 +665,21 @@ export function PeopleMemoryPage() {
                   )}
                 </div>
 
-                {isCaregiverOrAdmin && (
+                {canManageFamily && (
                   <div className="flex flex-wrap items-center gap-2 border-t border-navy-700/70 pt-3">
-                    <button
-                      type="button"
-                      onClick={() => void handleTogglePersonConsent(person)}
-                      className="min-h-10 rounded-xl border border-navy-700 bg-navy-950 px-3 text-xs font-semibold text-slate-200 hover:border-violet-400"
-                    >
-                      {person.enrollment_consent_status === "granted"
-                        ? "Revoke Consent"
-                        : "Grant Consent"}
-                    </button>
+                    {canManageEnrollmentConsent && (
+                      <button
+                        type="button"
+                        onClick={() => void handleTogglePersonConsent(person)}
+                        className="min-h-10 rounded-xl border border-navy-700 bg-navy-950 px-3 text-xs font-semibold text-slate-200 hover:border-violet-400"
+                      >
+                        {person.enrollment_consent_status === "granted"
+                          ? "Revoke Consent"
+                          : "Grant Consent"}
+                      </button>
+                    )}
 
-                    {person.verification_status !== "verified" && (
+                    {canVerifyPeople && person.verification_status !== "verified" && (
                       <button
                         type="button"
                         onClick={() => void handleVerifyPerson(person.id)}
@@ -558,34 +689,37 @@ export function PeopleMemoryPage() {
                       </button>
                     )}
 
-                    <label
-                      className={`inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-xl bg-violet-500/20 px-3 text-xs font-semibold text-violet-100 hover:bg-violet-500/35 ${
-                        !faceConsentGranted || person.enrollment_consent_status !== "granted"
-                          ? "pointer-events-none opacity-50"
-                          : ""
-                      }`}
-                    >
-                      <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>
-                        {enrollingId === person.id ? "Enrolling..." : "Enroll Photos"}
-                      </span>
-                      <input
-                        type="file"
-                        multiple
-                        accept="image/jpeg,image/png,image/webp"
-                        onChange={(e) => void handleEnrollFiles(person.id, e)}
-                        className="hidden"
-                      />
-                    </label>
+                    {person.enrollment_consent_status === "granted" && faceConsentGranted ? (
+                      <label className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-xl bg-violet-500/20 px-3 text-xs font-semibold text-violet-100 hover:bg-violet-500/35">
+                        <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>
+                          {enrollingId === person.id ? "Enrolling..." : "Enroll Photos"}
+                        </span>
+                        <input
+                          type="file"
+                          multiple
+                          accept="image/jpeg,image/png,image/webp"
+                          disabled={enrollingId === person.id}
+                          onChange={(e) => void handleEnrollFiles(person.id, e)}
+                          className="hidden"
+                        />
+                      </label>
+                    ) : (
+                      <p className="text-xs text-amber-100">
+                        Photo enrollment is waiting for patient and person consent.
+                      </p>
+                    )}
 
-                    <button
-                      type="button"
-                      onClick={() => void handleDeleteBiometrics(person.id)}
-                      className="ml-auto inline-flex min-h-10 items-center gap-1 rounded-xl border border-rose-400/30 bg-rose-500/10 px-3 text-xs font-medium text-rose-200 hover:bg-rose-500/20"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      Delete Biometrics
-                    </button>
+                    {canManageEnrollmentConsent && (
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteBiometrics(person.id)}
+                        className="ml-auto inline-flex min-h-10 items-center gap-1 rounded-xl border border-rose-400/30 bg-rose-500/10 px-3 text-xs font-medium text-rose-200 hover:bg-rose-500/20"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        Delete Biometrics
+                      </button>
+                    )}
                   </div>
                 )}
               </article>

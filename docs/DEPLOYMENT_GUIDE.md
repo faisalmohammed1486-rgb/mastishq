@@ -23,7 +23,7 @@ Create a `.env` file in the `backend/` directory. All secrets must be set before
 
 ```env
 # ── Database ─────────────────────────────────────────────────────────────────
-DATABASE_URL=postgresql+asyncpg://mastishq:CHANGE_ME@localhost:5432/mastishq
+DATABASE_URL=postgresql+psycopg://mastishq:CHANGE_ME@localhost:5432/mastishq
 
 # ── JWT ──────────────────────────────────────────────────────────────────────
 # Generate: python -c "import secrets; print(secrets.token_hex(32))"
@@ -31,15 +31,15 @@ JWT_SECRET_KEY=CHANGE_ME_TO_A_RANDOM_64_HEX_CHARS_VALUE
 ACCESS_TOKEN_EXPIRE_MINUTES=60
 
 # ── Qdrant ───────────────────────────────────────────────────────────────────
-QDRANT_HOST=localhost
-QDRANT_PORT=6333
+QDRANT_URL=http://localhost:6333
 
 # ── Groq AI ──────────────────────────────────────────────────────────────────
 GROQ_API_KEY=gsk_CHANGE_ME
 
 # ── Storage ──────────────────────────────────────────────────────────────────
-STORAGE_ROOT=/var/mastishq/storage
-MAX_UPLOAD_BYTES=10485760   # 10 MB
+STORAGE_BACKEND=local
+LOCAL_STORAGE_PATH=/var/mastishq/storage
+MAX_UPLOAD_SIZE_BYTES=10485760   # 10 MB
 
 # ── CORS ─────────────────────────────────────────────────────────────────────
 CORS_ORIGINS=["https://your-domain.example.com"]
@@ -191,7 +191,7 @@ curl -X POST http://localhost:8000/api/v1/auth/register \
 - [ ] `DATABASE_URL` points to PostgreSQL (not SQLite)
 - [ ] `ALLOW_ADMIN_REGISTRATION=false`
 - [ ] `CORS_ORIGINS` contains only your production domain(s)
-- [ ] `STORAGE_ROOT` is on a persistent volume (not ephemeral)
+- [ ] `LOCAL_STORAGE_PATH` is on a persistent volume (not ephemeral)
 - [ ] All AI models are pre-downloaded (InsightFace, YOLOv8, SentenceTransformers)
 - [ ] `GROQ_API_KEY` is set to a valid API key
 - [ ] Application is served over HTTPS (required for camera/microphone access)

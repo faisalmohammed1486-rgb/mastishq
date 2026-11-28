@@ -4,6 +4,7 @@ WORKDIR /app
 
 # OpenCV headless system libs
 RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
     libglib2.0-0 \
     libsm6 \
     libxext6 \
@@ -11,7 +12,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev --no-install-project
+ARG INSTALL_FACE_RECOGNITION=false
+RUN if [ "$INSTALL_FACE_RECOGNITION" = "true" ]; then \
+      uv sync --frozen --no-dev --extra face-recognition --no-install-project; \
+    else \
+      uv sync --frozen --no-dev --no-install-project; \
+    fi
 
 COPY alembic.ini ./
 COPY alembic ./alembic

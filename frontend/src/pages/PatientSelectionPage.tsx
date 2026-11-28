@@ -1,7 +1,12 @@
-import { useState, type FormEvent } from "react";
-import { CheckCircle2, PlusCircle, Users } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
+import { CheckCircle2, KeyRound, PlusCircle, RefreshCw, Users } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
-import { createPatient } from "../services/patients";
+import {
+  createPatient,
+  createPatientAccessRequest,
+  listMyPatientAccessRequests,
+} from "../services/patients";
+import type { PatientAccessRequest } from "../types/api";
 
 interface PatientSelectionPageProps {
   onSelectPatient: () => void;
@@ -15,8 +20,39 @@ export function PatientSelectionPage({ onSelectPatient }: PatientSelectionPagePr
   const [notes, setNotes] = useState("");
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [shareCode, setShareCode] = useState("");
+  const [joinRelationship, setJoinRelationship] = useState("");
+  const [joining, setJoining] = useState(false);
+  const [joinError, setJoinError] = useState<string | null>(null);
+  const [joinNotice, setJoinNotice] = useState<string | null>(null);
+  const [accessRequests, setAccessRequests] = useState<PatientAccessRequest[]>([]);
+  const [accessRequestsError, setAccessRequestsError] = useState<string | null>(null);
 
   const canCreatePatient = user?.role === "caregiver" || user?.role === "administrator";
+  const canRequestPatientAccess = user?.role === "caregiver";
+
+  useEffect(() => {
+    if (!canRequestPatientAccess) return;
+    let active = true;
+    void listMyPatientAccessRequests()
+      .then(async (requests) => {
+        if (!active) return;
+        setAccessRequests(requests);
+        if (requests.some((request) => request.status === "approved")) {
+          await refreshPatients();
+        }
+      })
+      .catch((err: unknown) => {
+        if (active) {
+          setAccessRequestsError(
+            err instanceof Error ? err.message : "Could not load your patient access requests.",
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [canRequestPatientAccess, refreshPatients]);
 
   const handleCreate = async (event: FormEvent) => {
     event.preventDefault();
@@ -38,6 +74,29 @@ export function PatientSelectionPage({ onSelectPatient }: PatientSelectionPagePr
       setError(err instanceof Error ? err.message : "Failed to create patient profile.");
     } finally {
       setCreating(false);
+    }
+  };
+
+  const handleJoinPatient = async (event: FormEvent) => {
+    event.preventDefault();
+    setJoining(true);
+    setJoinError(null);
+    setJoinNotice(null);
+    try {
+      const request = await createPatientAccessRequest({
+        share_code: shareCode.trim(),
+        relationship_label: joinRelationship.trim() || "Family Contributor",
+      });
+      setJoinNotice(
+        `Access request for ${request.patient_name} is ${request.status}. The patient or primary caregiver must approve it.`,
+      );
+      setShareCode("");
+      const requests = await listMyPatientAccessRequests();
+      setAccessRequests(requests);
+    } catch (err) {
+      setJoinError(err instanceof Error ? err.message : "Could not request patient access.");
+    } finally {
+      setJoining(false);
     }
   };
 
@@ -109,6 +168,120 @@ export function PatientSelectionPage({ onSelectPatient }: PatientSelectionPagePr
           </div>
         )}
       </section>
+
+      {canRequestPatientAccess && (
+        <section className="rounded-3xl border border-navy-700/80 bg-navy-850/90 p-7 shadow-xl sm:p-8">
+          <div className="mb-5 flex items-center gap-3">
+            <KeyRound className="h-6 w-6 text-violet-300" aria-hidden="true" />
+            <div>
+              <h3 className="text-xl font-semibold text-white">Join a Patient with Their Code</h3>
+              <p className="text-sm text-slate-300">
+                Use the permanent code shared by the patient or their family.
+              </p>
+            </div>
+          </div>
+
+          {joinError && (
+            <p role="alert" className="mb-4 rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-800">
+              {joinError}
+            </p>
+          )}
+          {joinNotice && (
+            <p role="status" className="mb-4 rounded-xl bg-sky-50 px-4 py-3 text-sm text-sky-900">
+              {joinNotice}
+            </p>
+          )}
+          {accessRequestsError && (
+            <p role="alert" className="mb-4 rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-800">
+              {accessRequestsError}
+            </p>
+          )}
+
+          <form onSubmit={(event) => void handleJoinPatient(event)} className="grid gap-4 sm:grid-cols-3">
+            <label className="block space-y-2 sm:col-span-2">
+              <span className="text-sm font-medium text-slate-200">Permanent patient code</span>
+              <input
+                type="text"
+                required
+                minLength={12}
+                maxLength={32}
+                value={shareCode}
+                onChange={(event) => setShareCode(event.target.value.toUpperCase())}
+                placeholder="MSH-ABCD-EFGH-JKLM-NPQR"
+                autoComplete="off"
+                className="min-h-12 w-full rounded-xl border border-navy-700 bg-navy-950 px-4 font-mono text-base text-white focus:border-violet-400 focus:outline-none"
+              />
+            </label>
+            <label className="block space-y-2">
+              <span className="text-sm font-medium text-slate-200">Your relationship</span>
+              <input
+                type="text"
+                value={joinRelationship}
+                onChange={(event) => setJoinRelationship(event.target.value)}
+                placeholder="Daughter, brother, friend..."
+                className="min-h-12 w-full rounded-xl border border-navy-700 bg-navy-950 px-4 text-base text-white focus:border-violet-400 focus:outline-none"
+              />
+            </label>
+            <div className="sm:col-span-3">
+              <button
+                type="submit"
+                disabled={joining}
+                className="inline-flex min-h-12 items-center gap-2 rounded-xl bg-violet-500 px-6 py-3 text-base font-semibold text-white transition hover:bg-violet-400 disabled:opacity-60"
+              >
+                <KeyRound className="h-4 w-4" aria-hidden="true" />
+                {joining ? "Sending request..." : "Request to Join"}
+              </button>
+            </div>
+          </form>
+
+          {accessRequests.length > 0 && (
+            <div className="mt-6 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <h4 className="font-semibold text-white">Your access requests</h4>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void listMyPatientAccessRequests()
+                      .then(setAccessRequests)
+                      .catch((err: unknown) =>
+                        setAccessRequestsError(
+                          err instanceof Error
+                            ? err.message
+                            : "Could not refresh your access requests.",
+                        ),
+                      )
+                  }
+                  className="inline-flex items-center gap-1.5 text-sm font-medium text-violet-200 hover:text-violet-100"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  Refresh
+                </button>
+              </div>
+              {accessRequests.map((request) => (
+                <div
+                  key={request.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-navy-700 bg-navy-900/80 px-4 py-3"
+                >
+                  <span className="text-sm text-slate-200">
+                    {request.patient_name} · {request.relationship_label}
+                  </span>
+                  <span
+                    className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                      request.status === "approved"
+                        ? "bg-emerald-100 text-emerald-800"
+                        : request.status === "rejected"
+                          ? "bg-rose-100 text-rose-800"
+                          : "bg-amber-100 text-amber-800"
+                    }`}
+                  >
+                    {request.status === "approved" ? "Access approved" : request.status}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {canCreatePatient && (
         <section className="rounded-3xl border border-navy-700/80 bg-navy-850/90 p-7 shadow-xl sm:p-8">

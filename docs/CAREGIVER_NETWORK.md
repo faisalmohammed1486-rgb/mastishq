@@ -46,6 +46,23 @@ A primary caregiver (or administrator) invites a family member or secondary care
 - Once accepted, the system creates a `CaregiverPatientRelationship` with the configured permission level.
 - The inviter's identity and timestamp are recorded in the audit log.
 
+## Family Access by Patient Code
+
+Each patient profile has a permanent share code. A registered caregiver can enter that code from the patient-selection screen to request access. The code identifies the patient; it is **not** an API key or a credential and does not grant access by itself.
+
+The patient or a primary caregiver reviews the request in the profile. Approval links the requester as a contributor, who can submit memories for review but cannot manage consent. Rejected requests do not grant access; the caregiver can submit a new request later.
+
+The profile displays the code and the outstanding access requests. Contributors can use the existing memory workflow, including photo and voice-message uploads. Video uploads are not currently supported.
+
+### Endpoints
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/api/v1/patients/{patient_id}/sharing` | View the patient code and incoming requests (patient or primary caregiver) |
+| `POST` | `/api/v1/patients/access-requests` | Request access using a patient code |
+| `GET` | `/api/v1/patients/access-requests/mine` | List the signed-in caregiver's access requests |
+| `POST` | `/api/v1/patients/{patient_id}/access-requests/{request_id}/review` | Approve or reject a request |
+
 ### Permission Levels
 
 | Level | Can contribute | Can approve | Can manage invitations |

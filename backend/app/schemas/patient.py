@@ -1,12 +1,18 @@
 """Pydantic schemas for patients, caregiver permissions, family members, consents, and audit."""
 
 from datetime import date, datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
-from app.models.enums import ConsentScope, ConsentStatus, PermissionLevel, RelationshipStatus
+from app.models.enums import (
+    ConsentScope,
+    ConsentStatus,
+    PatientAccessRequestStatus,
+    PermissionLevel,
+    RelationshipStatus,
+)
 
 
 class PatientCreate(BaseModel):
@@ -45,6 +51,54 @@ class PatientRead(BaseModel):
     notes: str | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class PatientAccessRequestCreate(BaseModel):
+    """Request caregiver access by a patient share code."""
+
+    share_code: str = Field(min_length=12, max_length=32)
+    relationship_label: str = Field(default="Family Contributor", min_length=2, max_length=100)
+
+    @field_validator("relationship_label")
+    @classmethod
+    def normalize_relationship_label(cls, value: str) -> str:
+        normalized = value.strip()
+        if len(normalized) < 2:
+            raise ValueError("Relationship label must contain at least two non-space characters.")
+        return normalized
+
+
+class PatientAccessRequestReview(BaseModel):
+    """Approve or reject a caregiver's request to join a patient network."""
+
+    decision: Literal["approved", "rejected"]
+    review_note: str | None = Field(default=None, max_length=1000)
+
+
+class PatientAccessRequestRead(BaseModel):
+    """Patient access request details for the requester or patient network managers."""
+
+    id: UUID
+    patient_id: UUID
+    patient_name: str
+    requester_user_id: UUID
+    requester_name: str
+    requester_email: EmailStr
+    relationship_label: str
+    status: PatientAccessRequestStatus
+    reviewed_by_user_id: UUID | None = None
+    reviewed_at: datetime | None = None
+    review_note: str | None = None
+    created_at: datetime
+
+
+class PatientSharingInfo(BaseModel):
+    """Share code and access requests visible to patient owners and network managers."""
+
+    patient_id: UUID
+    patient_name: str
+    share_code: str
+    access_requests: list[PatientAccessRequestRead] = Field(default_factory=list)
 
 
 class CaregiverRelationshipCreate(BaseModel):
