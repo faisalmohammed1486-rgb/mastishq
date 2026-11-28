@@ -24,6 +24,7 @@ import AudioLibraryPage from "./pages/AudioLibraryPage";
 import { CaregiverNetworkPage } from "./pages/CaregiverNetworkPage";
 import { CompanionPage } from "./pages/CompanionPage";
 import { ConversationPage } from "./pages/ConversationPage";
+import CaregiverDashboardPage from "./pages/CaregiverDashboardPage";
 import { LandingPage } from "./pages/LandingPage";
 import { LoginPage } from "./pages/LoginPage";
 import PatientHomePage from "./pages/PatientHomePage";
@@ -78,8 +79,16 @@ const CAREGIVER_ONLY_ROUTES: AppRoute[] = [
   "voice-recorder",
 ];
 
-function defaultRouteForUser(loggedInUser: User): AppRoute {
-  return loggedInUser.role === "patient" ? "home" : "patients";
+const PATIENT_ONLY_ROUTES: AppRoute[] = [
+  "memory-lane",
+  "people",
+  "awareness",
+  "conversation",
+  "audio-library",
+];
+
+function defaultRouteForUser(_loggedInUser: User): AppRoute {
+  return "home";
 }
 
 export function App() {
@@ -91,6 +100,9 @@ export function App() {
       return "login";
     }
     if (user?.role === "patient" && CAREGIVER_ONLY_ROUTES.includes(route)) {
+      return "home";
+    }
+    if (user && user.role !== "patient" && PATIENT_ONLY_ROUTES.includes(route)) {
       return "home";
     }
     return route;
@@ -110,25 +122,28 @@ export function App() {
     label: string;
     icon: typeof Users;
     caregiverOnly?: boolean;
+    patientOnly?: boolean;
   }> = [
     { id: "home", label: "Home", icon: Home },
-    { id: "memory-lane", label: "Memory Lane", icon: Clock },
-    { id: "conversation", label: "Talk", icon: MessageCircleHeart },
+    { id: "memory-lane", label: "Memory Lane", icon: Clock, patientOnly: true },
+    { id: "conversation", label: "Talk", icon: MessageCircleHeart, patientOnly: true },
     { id: "companion", label: "Companion", icon: CalendarClock },
-    { id: "people", label: "People", icon: ScanFace },
-    { id: "awareness", label: "Awareness", icon: Eye },
+    { id: "people", label: "People", icon: ScanFace, patientOnly: true },
+    { id: "awareness", label: "Awareness", icon: Eye, patientOnly: true },
     { id: "patients", label: "Patients", icon: Users, caregiverOnly: true },
     { id: "network", label: "Network", icon: HeartHandshake, caregiverOnly: true },
     { id: "memories", label: "Manage", icon: BookHeart, caregiverOnly: true },
     { id: "voice-recorder", label: "Record", icon: Mic, caregiverOnly: true },
-    { id: "audio-library", label: "Listen", icon: Volume2 },
+    { id: "audio-library", label: "Listen", icon: Volume2, patientOnly: true },
     { id: "permissions", label: "Permissions", icon: ShieldCheck },
     { id: "profile", label: "Profile", icon: UserIcon },
   ];
 
   const navItems: Array<{ id: AppRoute; label: string; icon: typeof Users }> = user
-    ? allAuthenticatedNav.filter(
-        (item) => !(user.role === "patient" && item.caregiverOnly),
+    ? allAuthenticatedNav.filter((item) =>
+        user.role === "patient"
+          ? !item.caregiverOnly
+          : !item.patientOnly,
       )
     : [
         { id: "login", label: "Sign In", icon: LogIn },
@@ -215,7 +230,11 @@ export function App() {
         ) : resolvedRoute === "patients" ? (
           <PatientSelectionPage onSelectPatient={() => setRoute("home")} />
         ) : resolvedRoute === "home" ? (
-          <PatientHomePage setRoute={setRoute} />
+          user?.role === "patient" ? (
+            <PatientHomePage setRoute={setRoute} />
+          ) : (
+            <CaregiverDashboardPage setRoute={setRoute} />
+          )
         ) : resolvedRoute === "memory-lane" ? (
           <MemoryLanePage />
         ) : resolvedRoute === "people" ? (

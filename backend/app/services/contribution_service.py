@@ -658,11 +658,17 @@ class CaregiverContributionService:
         patient_id: UUID,
         memory_id: UUID,
     ) -> ContributionRead:
-        """Transition Submitted -> Pending Review (primary caregiver or admin)."""
+        """Transition Submitted -> Pending Review for an eligible caregiver."""
         self._authz.resolve_patient_access(
-            user=user, patient_id=patient_id, requirement="verify_memories"
+            user=user, patient_id=patient_id, requirement="review_contributions"
         )
         memory = self._load_contribution(patient_id, memory_id)
+        if memory.contributor_id == user.id:
+            raise AppError(
+                message="You cannot review your own contribution.",
+                code="cannot_review_own_contribution",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
         if memory.workflow_stage != ContributionStage.SUBMITTED.value:
             raise AppError(
                 message="Only submitted contributions can be moved to Pending Review.",
@@ -694,11 +700,17 @@ class CaregiverContributionService:
         memory_id: UUID,
         payload: ContributionReviewRequest,
     ) -> ContributionRead:
-        """Review a submitted/pending contribution to Pending Review, Approved, or Rejected."""
+        """Review a submitted/pending contribution as an eligible caregiver."""
         self._authz.resolve_patient_access(
-            user=user, patient_id=patient_id, requirement="verify_memories"
+            user=user, patient_id=patient_id, requirement="review_contributions"
         )
         memory = self._load_contribution(patient_id, memory_id)
+        if memory.contributor_id == user.id:
+            raise AppError(
+                message="You cannot review your own contribution.",
+                code="cannot_review_own_contribution",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
         if memory.workflow_stage not in {
             ContributionStage.SUBMITTED.value,
             ContributionStage.PENDING_REVIEW.value,

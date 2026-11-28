@@ -54,6 +54,17 @@ class PatientAccessContext:
         return self.relationship.permission_level == PermissionLevel.PRIMARY.value
 
     @property
+    def can_review_contributions(self) -> bool:
+        if self.is_admin:
+            return True
+        if self.relationship is None:
+            return False
+        return self.relationship.permission_level in {
+            PermissionLevel.PRIMARY.value,
+            PermissionLevel.CONTRIBUTOR.value,
+        }
+
+    @property
     def can_manage_consents(self) -> bool:
         if self.is_admin or self.is_patient_owner:
             return True
@@ -123,6 +134,7 @@ class AuthorizationService:
             "view": ctx.can_view,
             "manage_memories": ctx.can_manage_memories,
             "verify_memories": ctx.can_verify_memories,
+            "review_contributions": ctx.can_review_contributions,
             "manage_consents": ctx.can_manage_consents,
             "manage_caregivers": ctx.can_manage_caregivers,
         }.get(requirement, False)
