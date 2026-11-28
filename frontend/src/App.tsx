@@ -136,22 +136,22 @@ export function App() {
       ];
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-navy-950 via-navy-900 to-navy-850 text-slate-100">
-      <header className="border-b border-navy-700/70 bg-navy-950/85 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-5 py-4 sm:px-8">
+    <div className="min-h-screen bg-slate-50 text-slate-900">
+      <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/95 shadow-sm backdrop-blur">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-5 py-3 sm:px-8">
           <button
             type="button"
             onClick={() => setRoute("landing")}
             className="flex items-center gap-3 text-left"
           >
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-violet-500/20 ring-1 ring-violet-400/40">
-              <span className="text-xl font-bold text-violet-200" aria-hidden="true">
+            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-teal-50 ring-1 ring-teal-200">
+              <span className="text-xl font-bold text-teal-700" aria-hidden="true">
                 M
               </span>
             </div>
             <div>
               <h1 className="text-lg font-bold tracking-tight text-white">{env.appName}</h1>
-              <p className="text-xs text-violet-200/85">
+              <p className="text-xs text-slate-600">
                 {activePatient
                   ? `Active Patient: ${activePatient.display_name}`
                   : user
@@ -161,7 +161,7 @@ export function App() {
             </div>
           </button>
 
-          <nav aria-label="Primary navigation" className="flex flex-wrap items-center gap-2">
+          <nav aria-label="Primary navigation" className="order-3 flex w-full gap-2 overflow-x-auto pb-1 md:order-none md:w-auto md:max-w-[72%]">
             {navItems.map((item) => {
               const Icon = item.icon;
               const isActive = resolvedRoute === item.id;
@@ -172,8 +172,8 @@ export function App() {
                   onClick={() => setRoute(item.id)}
                   className={`inline-flex min-h-11 items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
                     isActive
-                      ? "bg-violet-500 text-white shadow-md shadow-violet-950/50"
-                      : "border border-navy-700/80 bg-navy-900/70 text-slate-200 hover:border-violet-400/45 hover:text-white"
+                      ? "bg-teal-700 text-white shadow-sm"
+                      : "border border-slate-200 bg-white text-slate-700 hover:border-teal-300 hover:bg-teal-50"
                   }`}
                 >
                   <Icon className="h-4 w-4" aria-hidden="true" />
@@ -185,7 +185,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => void handleLogout()}
-                className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-navy-700/80 bg-navy-900/70 px-4 py-2 text-sm font-semibold text-slate-200 transition hover:border-rose-400/50 hover:text-rose-200"
+                className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:border-rose-300 hover:text-rose-700"
               >
                 <LogOut className="h-4 w-4" aria-hidden="true" />
                 <span>Sign Out</span>
@@ -195,7 +195,7 @@ export function App() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-5 py-8 sm:px-8">
+      <main className="mx-auto max-w-[1440px] px-5 py-7 sm:px-8 lg:py-10">
         {initializing ? (
           <div className="rounded-3xl border border-navy-700/70 bg-navy-850/80 p-10 text-center text-slate-300">
             Loading Masthishq session...
