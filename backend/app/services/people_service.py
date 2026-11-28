@@ -1,4 +1,4 @@
-"""Consent-based People Memory enrollment, recognition, and embedding lifecycle service."""
+"""People Memory enrollment, recognition, consent, and embedding lifecycle service."""
 
 import hashlib
 from collections import defaultdict
@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.core.config import Settings
 from app.core.exceptions import AppError
 from app.models import (
+    ConsentRecord,
     FaceEmbeddingRecord,
     FamilyMember,
     FamilyMemberPhoto,
@@ -35,7 +36,7 @@ from app.services.retrieval_service import MemoryRetrievalService
 
 
 class PeopleMemoryService:
-    """Manages family member enrollment, recognition, consent revocation, and introductions."""
+    """Manage family recognition under configured consent and demo-mode policies."""
 
     def __init__(
         self,
@@ -77,11 +78,14 @@ class PeopleMemoryService:
             user=user, patient_id=patient_id, requirement="view"
         )
         person = self._load_person(patient_id, family_member_id)
-        if ctx.is_patient_owner and (
-            person.enrollment_consent_status != ConsentStatus.GRANTED.value
-        ):
+        is_unavailable_to_patient = (
+            person.enrollment_consent_status == ConsentStatus.REVOKED.value
+            if self._settings.face_recognition_demo_mode
+            else person.enrollment_consent_status != ConsentStatus.GRANTED.value
+        )
+        if ctx.is_patient_owner and is_unavailable_to_patient:
             raise AppError(
-                message="Person profile is not available until enrollment consent is granted.",
+                message="This family member's face profile is not available.",
                 code="person_not_accessible",
                 status_code=status.HTTP_403_FORBIDDEN,
             )
@@ -132,21 +136,14 @@ class PeopleMemoryService:
         family_member_id: UUID,
         files: list[tuple[str, bytes, str]],
     ) -> FamilyMember:
-        """Enroll one or more photographs for a consented family member."""
+        """Enroll photographs for a family member under the configured consent policy."""
         self._authz.resolve_patient_access(
             user=user, patient_id=patient_id, requirement="manage_memories"
         )
-        self._authz.require_consent(patient_id, ConsentScope.FACE_RECOGNITION)
+        self._require_face_recognition_enabled(patient_id)
 
         person = self._load_person(patient_id, family_member_id)
-        if person.enrollment_consent_status != ConsentStatus.GRANTED.value:
-            raise AppError(
-                message=(
-                    "Biometric enrollment consent for this family member must be granted first."
-                ),
-                code="person_enrollment_consent_required",
-                status_code=status.HTTP_403_FORBIDDEN,
-            )
+        self._require_person_enrollment_enabled(person)
 
         if not files:
             raise AppError(
@@ -255,20 +252,13 @@ class PeopleMemoryService:
         content: bytes,
         mime_type: str,
     ) -> FamilyMember:
-        """Enroll a tagged Memory Lane photo once, preserving normal photo enrollment behavior."""
+        """Enroll a tagged Memory Lane photo once under the configured consent policy."""
         self._authz.resolve_patient_access(
             user=user, patient_id=patient_id, requirement="manage_memories"
         )
-        self._authz.require_consent(patient_id, ConsentScope.FACE_RECOGNITION)
+        self._require_face_recognition_enabled(patient_id)
         person = self._load_person(patient_id, family_member_id)
-        if person.enrollment_consent_status != ConsentStatus.GRANTED.value:
-            raise AppError(
-                message=(
-                    "Biometric enrollment consent for this family member must be granted first."
-                ),
-                code="person_enrollment_consent_required",
-                status_code=status.HTTP_403_FORBIDDEN,
-            )
+        self._require_person_enrollment_enabled(person)
 
         checksum = hashlib.sha256(content).hexdigest()
         already_enrolled = self._db.scalar(
@@ -387,7 +377,7 @@ class PeopleMemoryService:
         self._authz.resolve_patient_access(
             user=user, patient_id=patient_id, requirement="view"
         )
-        self._authz.require_consent(patient_id, ConsentScope.FACE_RECOGNITION)
+        self._require_face_recognition_enabled(patient_id)
 
         threshold = self._settings.face_recognition_threshold
         extraction = self._pipeline.process_frame(frame_bytes)
@@ -443,6 +433,7 @@ class PeopleMemoryService:
         scores_by_member = self._compare_enrolled_embeddings(
             patient_id=patient_id,
             query_vector=extraction.embedding,
+            include_pending=self._settings.face_recognition_demo_mode,
         )
         if not scores_by_member:
             self._audit.record(
@@ -457,8 +448,8 @@ class PeopleMemoryService:
                 patient_id=patient_id,
                 threshold_used=threshold,
                 introduction=(
-                    "No consented family face photos are enrolled for this patient yet. Grant "
-                    "this person's biometric consent and enroll a clear photo before trying again."
+                    "No family face photos are enrolled for this patient yet. Add a clear photo "
+                    "to the family member's profile, then try again."
                 ),
                 quality=quality_report,
                 frame_retained=False,
@@ -514,7 +505,10 @@ class PeopleMemoryService:
             )
 
         person = self._load_person(patient_id, best_member_id)
-        if person.enrollment_consent_status != ConsentStatus.GRANTED.value:
+        if person.enrollment_consent_status == ConsentStatus.REVOKED.value or (
+            not self._settings.face_recognition_demo_mode
+            and person.enrollment_consent_status != ConsentStatus.GRANTED.value
+        ):
             return RecognitionResponse(
                 status="unknown",
                 patient_id=patient_id,
@@ -570,11 +564,13 @@ class PeopleMemoryService:
         *,
         patient_id: UUID,
         query_vector: list[float],
+        include_pending: bool = False,
     ) -> dict[UUID, float]:
         q_matches, degraded = self._face_store.search_faces(
             patient_id=patient_id,
             query_vector=query_vector,
             limit=30,
+            include_pending=include_pending,
         )
         scores_by_member: dict[UUID, list[float]] = defaultdict(list)
 
@@ -583,6 +579,11 @@ class PeopleMemoryService:
                 scores_by_member[match.family_member_id].append(match.score)
         else:
             # Deterministic DB cosine fallback strictly filtered by patient, consent, and verified
+            member_status = (
+                FamilyMember.enrollment_consent_status != ConsentStatus.REVOKED.value
+                if include_pending
+                else FamilyMember.enrollment_consent_status == ConsentStatus.GRANTED.value
+            )
             rows = list(
                 self._db.scalars(
                     select(FaceEmbeddingRecord)
@@ -593,7 +594,7 @@ class PeopleMemoryService:
                     .where(
                         FaceEmbeddingRecord.patient_id == patient_id,
                         FaceEmbeddingRecord.is_active.is_(True),
-                        FamilyMember.enrollment_consent_status == ConsentStatus.GRANTED.value,
+                        member_status,
                     )
                 ).all()
             )
@@ -617,6 +618,43 @@ class PeopleMemoryService:
             for member_id, score_list in scores_by_member.items()
             if score_list
         }
+
+    def _require_face_recognition_enabled(self, patient_id: UUID) -> None:
+        if not self._settings.face_recognition_demo_mode:
+            self._authz.require_consent(patient_id, ConsentScope.FACE_RECOGNITION)
+            return
+
+        consent = self._db.scalar(
+            select(ConsentRecord).where(
+                ConsentRecord.patient_id == patient_id,
+                ConsentRecord.scope == ConsentScope.FACE_RECOGNITION.value,
+            )
+        )
+        if consent is not None and consent.status == ConsentStatus.REVOKED.value:
+            raise AppError(
+                message="Face recognition has been turned off for this patient.",
+                code="face_recognition_revoked",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+    def _require_person_enrollment_enabled(self, person: FamilyMember) -> None:
+        if self._settings.face_recognition_demo_mode:
+            if person.enrollment_consent_status != ConsentStatus.REVOKED.value:
+                return
+            raise AppError(
+                message="Face recognition was turned off for this family member.",
+                code="person_enrollment_revoked",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        if person.enrollment_consent_status != ConsentStatus.GRANTED.value:
+            raise AppError(
+                message=(
+                    "Biometric enrollment consent for this family member must be granted first."
+                ),
+                code="person_enrollment_consent_required",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
 
     def _purge_person_embeddings(self, person: FamilyMember) -> None:
         self._face_store.delete_family_member_embeddings(person.patient_id, person.id)

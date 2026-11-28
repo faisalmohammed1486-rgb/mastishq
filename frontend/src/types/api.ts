@@ -4,6 +4,7 @@ export interface HealthStatus {
   version: string;
   environment: string;
   phase: string;
+  face_recognition_demo_mode: boolean;
   timestamp: string;
 }
 

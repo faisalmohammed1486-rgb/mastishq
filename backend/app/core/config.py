@@ -3,7 +3,7 @@
 from functools import lru_cache
 from typing import Annotated, Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
@@ -51,6 +51,7 @@ class Settings(BaseSettings):
     face_embedding_dimension: int = Field(default=512, ge=64, le=2048)
     face_recognition_threshold: float = Field(default=0.45, ge=0.0, le=1.0)
     face_ambiguity_margin: float = Field(default=0.06, ge=0.0, le=0.5)
+    face_recognition_demo_mode: bool = Field(default=False)
     face_min_size_px: int = Field(default=64, ge=24, le=512)
     face_min_blur_variance: float = Field(default=35.0, ge=0.0)
     face_min_brightness: float = Field(default=35.0, ge=0.0, le=255.0)
@@ -108,6 +109,15 @@ class Settings(BaseSettings):
     conversation_min_relevance_score: float = Field(default=0.15, ge=0.0, le=1.0)
     conversation_history_window: int = Field(default=6, ge=1, le=20)
     max_audio_upload_bytes: int = Field(default=10 * 1024 * 1024, ge=1024)
+
+    @model_validator(mode="after")
+    def validate_face_recognition_demo_mode(self) -> "Settings":
+        """Prevent the local no-consent demo mode from being enabled outside dev/test."""
+        if self.face_recognition_demo_mode and self.app_env not in {"development", "test"}:
+            raise ValueError(
+                "FACE_RECOGNITION_DEMO_MODE is only available in development or test."
+            )
+        return self
 
     @field_validator("cors_origins", mode="before")
     @classmethod

@@ -40,6 +40,7 @@ services:
         condition: service_started
     environment:
       APP_ENV: ${APP_ENV:-development}
+      FACE_RECOGNITION_DEMO_MODE: ${FACE_RECOGNITION_DEMO_MODE:-true}
       BACKEND_PORT: 8000
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://mastishq:mastishq_dev@db:5432/mastishq}
       QDRANT_URL: ${QDRANT_URL:-http://qdrant:6333}

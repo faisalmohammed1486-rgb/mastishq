@@ -1,4 +1,4 @@
-"""Consent-based People Memory, face enrollment, recognition, and calibration endpoints."""
+"""People Memory, face enrollment, recognition, consent, and calibration endpoints."""
 
 from typing import Annotated
 from urllib.parse import quote
@@ -76,7 +76,7 @@ async def update_person_enrollment_consent(
     "/{person_id}/enroll",
     response_model=PersonProfileRead,
     status_code=status.HTTP_201_CREATED,
-    summary="Enroll one or more photographs for a consented family member",
+    summary="Enroll one or more photographs for a family member",
 )
 async def enroll_person_photos(
     patient_id: UUID,
@@ -204,7 +204,7 @@ async def recognize_person(
     current_user: Annotated[User, Depends(get_current_user)],
     people_service: Annotated[PeopleMemoryService, Depends(get_people_service)],
 ) -> RecognitionResponse:
-    """Run the 9-step face recognition pipeline without retaining the camera frame."""
+    """Run face recognition without retaining the camera frame."""
     frame_bytes = await frame.read()
     return people_service.recognize_frame(
         user=current_user,

@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { AuthorizedImage } from "../components/AuthorizedImage";
 import { useAuth } from "../context/AuthContext";
+import { fetchBackendHealth } from "../services/health";
 import {
   createFamilyMember,
   listPatientCaregivers,
@@ -33,6 +34,7 @@ export function PeopleMemoryPage() {
   const { user, activePatient } = useAuth();
   const [people, setPeople] = useState<PersonProfile[]>([]);
   const [faceConsent, setFaceConsent] = useState<ConsentRecord | null>(null);
+  const [faceRecognitionDemoMode, setFaceRecognitionDemoMode] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [speechNotice, setSpeechNotice] = useState<string | null>(null);
@@ -43,7 +45,11 @@ export function PeopleMemoryPage() {
   const [fullName, setFullName] = useState("");
   const [relationship, setRelationship] = useState("");
   const [bio, setBio] = useState("");
+  const [selectedEnrollmentPhotos, setSelectedEnrollmentPhotos] = useState<File[]>([]);
+  const [confirmEnrollmentConsent, setConfirmEnrollmentConsent] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [success, setSuccess] = useState<string | null>(null);
+  const enrollmentPhotoInputRef = useRef<HTMLInputElement | null>(null);
 
   // Enrollment upload
   const [enrollingId, setEnrollingId] = useState<string | null>(null);
@@ -144,6 +150,18 @@ export function PeopleMemoryPage() {
   }, [loadDirectory]);
 
   useEffect(() => {
+    const controller = new AbortController();
+    void fetchBackendHealth(controller.signal)
+      .then((health) => setFaceRecognitionDemoMode(health.face_recognition_demo_mode))
+      .catch((err) => {
+        if (!controller.signal.aborted) {
+          setError(err instanceof Error ? err.message : "Unable to load recognition settings.");
+        }
+      });
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
     return () => {
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((track) => track.stop());
@@ -153,9 +171,12 @@ export function PeopleMemoryPage() {
   }, []);
 
   const faceConsentGranted = faceConsent?.status === "granted";
+  const faceRecognitionEnabled = faceRecognitionDemoMode
+    ? faceConsent?.status !== "revoked"
+    : faceConsentGranted;
 
   const handleTogglePatientConsent = async () => {
-    if (!activePatient || !canManageEnrollmentConsent) return;
+    if (!activePatient || !canManageEnrollmentConsent || faceRecognitionDemoMode) return;
     setError(null);
     try {
       const nextStatus = faceConsentGranted ? "revoked" : "granted";
@@ -169,7 +190,7 @@ export function PeopleMemoryPage() {
   };
 
   useEffect(() => {
-    if (!cameraActive || !isPatientMode || !faceConsentGranted || !activePatient) return;
+    if (!cameraActive || !isPatientMode || !faceRecognitionEnabled || !activePatient) return;
 
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -222,7 +243,14 @@ export function PeopleMemoryPage() {
           if (missingFaceFramesRef.current >= 3) announcedPersonIdRef.current = null;
         }
       }
-      timer = setTimeout(() => void scanNextFrame(), result ? 2500 : 5000);
+      const retryDelay = result
+        ? faceRecognitionDemoMode
+          ? 1500
+          : 2500
+        : faceRecognitionDemoMode
+          ? 3000
+          : 5000;
+      timer = setTimeout(() => void scanNextFrame(), retryDelay);
     };
 
     announcedPersonIdRef.current = null;
@@ -238,7 +266,8 @@ export function PeopleMemoryPage() {
   }, [
     activePatient,
     cameraActive,
-    faceConsentGranted,
+    faceRecognitionDemoMode,
+    faceRecognitionEnabled,
     isPatientMode,
     runRecognition,
     speakIntroduction,
@@ -247,10 +276,26 @@ export function PeopleMemoryPage() {
   const handleAddPerson = async (event: FormEvent) => {
     event.preventDefault();
     if (!activePatient || !canManageFamily) return;
-    setCreating(true);
+
+    const photos = selectedEnrollmentPhotos;
+    if (photos.length > 0 && !faceRecognitionDemoMode && !faceConsentGranted) {
+      setError("Enable patient-level face-recognition consent before adding face photos.");
+      return;
+    }
+    if (photos.length > 0 && !faceRecognitionDemoMode && !canManageEnrollmentConsent) {
+      setError("Only the patient or a consent-authorized caregiver can grant biometric consent.");
+      return;
+    }
+    if (photos.length > 0 && !faceRecognitionDemoMode && !confirmEnrollmentConsent) {
+      setError("Confirm that this family member has consented before enrolling their photos.");
+      return;
+    }
+
     setError(null);
+    setSuccess(null);
+    setCreating(true);
     try {
-      await createFamilyMember(activePatient.id, {
+      const person = await createFamilyMember(activePatient.id, {
         full_name: fullName.trim(),
         relationship_to_patient: relationship.trim(),
         bio: bio.trim() || undefined,
@@ -258,7 +303,32 @@ export function PeopleMemoryPage() {
       setFullName("");
       setRelationship("");
       setBio("");
+      setSelectedEnrollmentPhotos([]);
+      setConfirmEnrollmentConsent(false);
+      if (enrollmentPhotoInputRef.current) enrollmentPhotoInputRef.current.value = "";
+
+      if (photos.length > 0) {
+        try {
+          if (!faceRecognitionDemoMode) {
+            await updatePersonEnrollmentConsent(activePatient.id, person.id, "granted");
+          }
+          await enrollPersonPhotos(activePatient.id, person.id, photos);
+        } catch (err) {
+          await loadDirectory();
+          const reason = err instanceof Error ? err.message : "Unknown enrollment error.";
+          setError(
+            `${person.full_name} was added, but photo enrollment failed: ${reason} You can retry from the family member profile after resolving the issue.`,
+          );
+          return;
+        }
+      }
+
       await loadDirectory();
+      setSuccess(
+        photos.length > 0
+          ? `${person.full_name} was added and ${photos.length} face photo${photos.length === 1 ? "" : "s"} enrolled.`
+          : `${person.full_name} was added. Add a clear face photo to enable camera recognition.`,
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to add family member.");
     } finally {
@@ -267,7 +337,7 @@ export function PeopleMemoryPage() {
   };
 
   const handleTogglePersonConsent = async (person: PersonProfile) => {
-    if (!activePatient || !canManageEnrollmentConsent) return;
+    if (!activePatient || !canManageEnrollmentConsent || faceRecognitionDemoMode) return;
     setError(null);
     try {
       const next = person.enrollment_consent_status === "granted" ? "revoked" : "granted";
@@ -304,6 +374,17 @@ export function PeopleMemoryPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete biometric data.");
     }
+  };
+
+  const isRecognitionReady = (person: PersonProfile) => {
+    const personEnrollmentEnabled = faceRecognitionDemoMode
+      ? person.enrollment_consent_status !== "revoked"
+      : person.enrollment_consent_status === "granted";
+    return (
+      faceRecognitionEnabled &&
+      personEnrollmentEnabled &&
+      person.embedding_count > 0
+    );
   };
 
   const startCamera = async () => {
@@ -349,13 +430,18 @@ export function PeopleMemoryPage() {
                 {activePatient.display_name}
               </h2>
               <p className="mt-1 text-sm text-slate-300">
-                Add trusted family details and photos here. Patient camera recognition only runs
-                with consent and while the camera is on.
+                {faceRecognitionDemoMode
+                  ? "Local demo: add a family member's photo directly. Camera matching runs only after the patient starts the camera."
+                  : "Add trusted family details and photos here. Patient camera recognition only runs with consent and while the camera is on."}
               </p>
             </div>
           </div>
 
-          {canManageEnrollmentConsent ? (
+          {faceRecognitionDemoMode ? (
+            <p className="rounded-xl border border-amber-400/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
+              Local demo auto-enrollment is on. Use test photos only.
+            </p>
+          ) : canManageEnrollmentConsent ? (
             <button
               type="button"
               onClick={() => void handleTogglePatientConsent()}
@@ -403,7 +489,7 @@ export function PeopleMemoryPage() {
             <span className="text-xs text-slate-400">Frames are not stored</span>
           </div>
           <p className="text-sm text-slate-300">
-            While the camera is on, it checks for a consented, enrolled familiar person every few seconds and
+            While the camera is on, it checks continuously for an enrolled familiar person and
             speaks their name and relationship once. Unknown or uncertain faces are not announced.
           </p>
 
@@ -427,7 +513,7 @@ export function PeopleMemoryPage() {
             {!cameraActive ? (
               <button
                 type="button"
-                disabled={!faceConsentGranted}
+                disabled={!faceRecognitionEnabled}
                 onClick={() => void startCamera()}
                 className="min-h-11 rounded-xl bg-violet-500 px-4 text-sm font-semibold text-white hover:bg-violet-400 disabled:opacity-50"
               >
@@ -456,14 +542,14 @@ export function PeopleMemoryPage() {
           <div className="space-y-4">
             <h3 className="text-lg font-semibold text-white">Recognition Status</h3>
 
-            {!faceConsentGranted ? (
+            {!faceRecognitionEnabled ? (
               <div className="rounded-2xl border border-amber-400/35 bg-amber-500/10 p-5 text-sm text-amber-100">
-                Face recognition is currently paused until consent is granted above.
+                Face recognition was turned off for this patient.
               </div>
             ) : !recognitionResult ? (
               <div className="rounded-2xl border border-navy-700 bg-navy-900/70 p-6 text-sm text-slate-300">
-                Ready. The rear-facing camera checks for consented family members with enrolled
-                face photos when your device has one.
+                Ready. The rear-facing camera checks for family members with enrolled face photos
+                when your device has one.
               </div>
             ) : recognitionResult.status === "recognized" && recognitionResult.person ? (
               <div className="space-y-4 rounded-2xl border border-emerald-400/40 bg-emerald-500/10 p-5">
@@ -525,9 +611,8 @@ export function PeopleMemoryPage() {
                 {recognitionResult.status === "unknown" &&
                   recognitionResult.confidence === null && (
                     <p className="text-sm text-slate-300">
-                      Check the family directory: that person needs individual biometric consent
-                      and at least one enrolled face photo. A photo saved only as a memory is not
-                      enrolled automatically.
+                      Check the family directory and add a clear face photo for that person. A photo
+                      saved only as a memory is not enrolled automatically.
                     </p>
                   )}
                 {recognitionResult.confidence !== null && (
@@ -556,57 +641,126 @@ export function PeopleMemoryPage() {
           <div>
             <h3 className="text-xl font-bold text-white">Family Member Directory & Enrollment</h3>
             <p className="text-xs text-slate-300">
-              Enroll individuals with explicit consent and multiple clear photographs.
+              {faceRecognitionDemoMode
+                ? "Add a clear family photo to make that person available to the patient camera."
+                : "Enroll individuals with explicit consent and multiple clear photographs."}
             </p>
           </div>
         </div>
 
         {canManageFamily && (
           <>
-          <form
-            onSubmit={(e) => void handleAddPerson(e)}
-            className="grid gap-4 rounded-2xl border border-navy-700 bg-navy-900/80 p-5 sm:grid-cols-3"
-          >
-            <input
-              type="text"
-              required
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              placeholder="Full name (e.g. Rahul Rao)"
-              className="min-h-11 rounded-xl border border-navy-700 bg-navy-950 px-4 text-sm text-white"
-            />
-            <input
-              type="text"
-              required
-              value={relationship}
-              onChange={(e) => setRelationship(e.target.value)}
-              placeholder="Relationship (e.g. Son)"
-              className="min-h-11 rounded-xl border border-navy-700 bg-navy-950 px-4 text-sm text-white"
-            />
-            <div className="flex gap-2">
+            <form
+              onSubmit={(e) => void handleAddPerson(e)}
+              className="grid gap-4 rounded-2xl border border-navy-700 bg-navy-900/80 p-5 sm:grid-cols-3"
+            >
               <input
                 type="text"
-                value={bio}
-                onChange={(e) => setBio(e.target.value)}
-                placeholder="Short note (optional)"
-                className="min-h-11 flex-1 rounded-xl border border-navy-700 bg-navy-950 px-4 text-sm text-white"
+                required
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                placeholder="Full name (e.g. Rahul Rao)"
+                className="min-h-11 rounded-xl border border-navy-700 bg-navy-950 px-4 text-sm text-white"
               />
-              <button
-                type="submit"
-                disabled={creating}
-                className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-violet-500 px-4 text-sm font-semibold text-white hover:bg-violet-400"
-              >
-                <UserPlus className="h-4 w-4" aria-hidden="true" />
-                Add
-              </button>
-            </div>
-          </form>
-          <p className="text-sm text-slate-300">
-            Add the person and relationship, grant their individual biometric consent, then enroll
-            clear face photos. A photo saved only to Memory Lane must be explicitly enrolled before
-            recognition can use it.
-          </p>
+              <input
+                type="text"
+                required
+                value={relationship}
+                onChange={(e) => setRelationship(e.target.value)}
+                placeholder="Relationship (e.g. Son)"
+                className="min-h-11 rounded-xl border border-navy-700 bg-navy-950 px-4 text-sm text-white"
+              />
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={bio}
+                  onChange={(e) => setBio(e.target.value)}
+                  placeholder="Short note (optional)"
+                  className="min-h-11 flex-1 rounded-xl border border-navy-700 bg-navy-950 px-4 text-sm text-white"
+                />
+                <button
+                  type="submit"
+                  disabled={creating}
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-violet-500 px-4 text-sm font-semibold text-white hover:bg-violet-400 disabled:opacity-60"
+                >
+                  <UserPlus className="h-4 w-4" aria-hidden="true" />
+                  {creating ? "Adding..." : "Add"}
+                </button>
+              </div>
+
+              <label className="block space-y-2 sm:col-span-3">
+                <span className="text-sm font-medium text-slate-200">Face photos (optional)</span>
+                <input
+                  ref={enrollmentPhotoInputRef}
+                  type="file"
+                  multiple
+                  accept="image/jpeg,image/png,image/webp"
+                  disabled={
+                    (!faceRecognitionDemoMode && !canManageEnrollmentConsent) ||
+                    !faceRecognitionEnabled ||
+                    creating
+                  }
+                  onChange={(event) => {
+                    setSelectedEnrollmentPhotos(Array.from(event.target.files ?? []));
+                    setConfirmEnrollmentConsent(false);
+                  }}
+                  className="block min-h-11 w-full rounded-xl border border-navy-700 bg-navy-950 px-3 py-2 text-sm text-slate-200 file:mr-3 file:rounded-lg file:border-0 file:bg-violet-500/20 file:px-3 file:py-1 file:text-xs file:font-semibold file:text-violet-100 disabled:cursor-not-allowed disabled:opacity-60"
+                />
+                <span className="block text-xs text-slate-400">
+                  {faceRecognitionDemoMode
+                    ? "Choose clear photos with one face per photo. In local demo mode, they are saved directly to this patient's profile and enrolled for camera matching."
+                    : "Choose clear photos with one face per photo. They are uploaded and enrolled for recognition only after consent is confirmed."}
+                </span>
+              </label>
+
+              {!faceRecognitionDemoMode && !canManageEnrollmentConsent && (
+                <p className="text-xs text-amber-100 sm:col-span-3">
+                  The patient, primary caregiver, or consent-authorized caregiver must grant
+                  patient-level and individual biometric consent first. Then add photos here or
+                  use Enroll Photos on this family member's profile.
+                </p>
+              )}
+              {!faceRecognitionDemoMode &&
+                canManageEnrollmentConsent &&
+                !faceConsentGranted && (
+                <p className="text-xs text-amber-100 sm:col-span-3">
+                  Enable patient-level face-recognition consent above before selecting photos.
+                </p>
+              )}
+              {selectedEnrollmentPhotos.length > 0 && !faceRecognitionDemoMode && (
+                <>
+                  <p className="text-xs text-slate-300 sm:col-span-3" role="status">
+                    {selectedEnrollmentPhotos.length} photo
+                    {selectedEnrollmentPhotos.length === 1 ? "" : "s"} selected.
+                  </p>
+                  <label className="inline-flex items-start gap-2 text-sm text-slate-200 sm:col-span-3">
+                    <input
+                      type="checkbox"
+                      required
+                      checked={confirmEnrollmentConsent}
+                      onChange={(event) => setConfirmEnrollmentConsent(event.target.checked)}
+                      className="mt-1 h-4 w-4 accent-violet-500"
+                    />
+                    <span>
+                      I confirm that this family member has explicitly consented to face
+                      recognition.
+                    </span>
+                  </label>
+                </>
+              )}
+            </form>
+            <p className="text-sm text-slate-300">
+              {faceRecognitionDemoMode
+                ? "Add a family member and select a photo in the same form; the photo is stored in this patient's profile and used for recognition."
+                : "Add a family member and optionally enroll their photos in one step. If consent is not ready, add the profile first; an authorized user can grant consent and photos can be enrolled afterward."}
+            </p>
           </>
+        )}
+
+        {success && (
+          <p role="status" className="rounded-xl bg-emerald-500/10 px-4 py-3 text-sm text-emerald-100">
+            {success}
+          </p>
         )}
 
         {loading ? (
@@ -629,24 +783,24 @@ export function PeopleMemoryPage() {
                     <div className="flex flex-wrap gap-1.5 text-xs">
                       <span
                         className={`rounded-full px-2.5 py-0.5 font-medium ${
-                          faceConsentGranted &&
-                          person.enrollment_consent_status === "granted" &&
-                          person.embedding_count > 0
+                          isRecognitionReady(person)
                             ? "bg-emerald-500/20 text-emerald-200"
                             : "bg-amber-500/20 text-amber-200"
                         }`}
                       >
-                        {faceConsentGranted &&
-                        person.enrollment_consent_status === "granted" &&
-                        person.embedding_count > 0
+                        {isRecognitionReady(person)
                           ? "Recognition ready"
                           : person.embedding_count > 0
-                            ? "Consent needed"
+                            ? faceRecognitionDemoMode
+                              ? "Recognition unavailable"
+                              : "Consent needed"
                             : "Photo needed"}
                       </span>
-                      <span className="rounded-full bg-navy-800 px-2.5 py-0.5 text-slate-200">
-                        Consent: {person.enrollment_consent_status}
-                      </span>
+                      {!faceRecognitionDemoMode && (
+                        <span className="rounded-full bg-navy-800 px-2.5 py-0.5 text-slate-200">
+                          Consent: {person.enrollment_consent_status}
+                        </span>
+                      )}
                       <span className="rounded-full bg-navy-800 px-2.5 py-0.5 text-violet-200">
                         {person.embedding_count} embeddings
                       </span>
@@ -672,9 +826,9 @@ export function PeopleMemoryPage() {
                   )}
                 </div>
 
-                {canManageFamily && (
+                {(canManageFamily || canManageEnrollmentConsent) && (
                   <div className="flex flex-wrap items-center gap-2 border-t border-navy-700/70 pt-3">
-                    {canManageEnrollmentConsent && (
+                    {canManageEnrollmentConsent && !faceRecognitionDemoMode && (
                       <button
                         type="button"
                         onClick={() => void handleTogglePersonConsent(person)}
@@ -686,7 +840,12 @@ export function PeopleMemoryPage() {
                       </button>
                     )}
 
-                    {person.enrollment_consent_status === "granted" && faceConsentGranted ? (
+                    {canManageFamily &&
+                    (faceRecognitionDemoMode
+                      ? faceRecognitionEnabled &&
+                        person.enrollment_consent_status !== "revoked"
+                      : person.enrollment_consent_status === "granted" &&
+                        faceConsentGranted) ? (
                       <label className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-xl bg-violet-500/20 px-3 text-xs font-semibold text-violet-100 hover:bg-violet-500/35">
                         <Upload className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>
@@ -701,11 +860,13 @@ export function PeopleMemoryPage() {
                           className="hidden"
                         />
                       </label>
-                    ) : (
+                    ) : canManageFamily ? (
                       <p className="text-xs text-amber-100">
-                        Photo enrollment is waiting for patient and person consent.
+                        {faceRecognitionDemoMode
+                          ? "Photo enrollment is unavailable for this profile."
+                          : "Photo enrollment is waiting for patient and person consent."}
                       </p>
-                    )}
+                    ) : null}
 
                     {canManageEnrollmentConsent && (
                       <button

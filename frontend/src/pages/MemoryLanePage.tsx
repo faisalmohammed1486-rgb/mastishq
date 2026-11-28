@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { AuthorizedImage } from "../components/AuthorizedImage";
 import { useAuth } from "../context/AuthContext";
+import { fetchBackendHealth } from "../services/health";
 import {
   createMemory,
   fetchPatientTimeline,
@@ -57,6 +58,7 @@ export function MemoryLanePage() {
   const [photographs, setPhotographs] = useState<MemoryImage[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [faceRecognitionDemoMode, setFaceRecognitionDemoMode] = useState(false);
 
   // Timeline controls & filters
   const [groupBy, setGroupBy] = useState<"year" | "event" | "chronological">("year");
@@ -164,6 +166,18 @@ export function MemoryLanePage() {
     void loadData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activePatient, groupBy, order, categorySlug, includeUnknownDates]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchBackendHealth(controller.signal)
+      .then((health) => setFaceRecognitionDemoMode(health.face_recognition_demo_mode))
+      .catch((err) => {
+        if (!controller.signal.aborted) {
+          setError(err instanceof Error ? err.message : "Unable to load recognition settings.");
+        }
+      });
+    return () => controller.abort();
+  }, []);
 
   if (!activePatient) {
     return (
@@ -695,8 +709,9 @@ export function MemoryLanePage() {
           <div>
             <h3 className="text-xl font-semibold text-white">Photograph Upload & Memory Linking</h3>
             <p className="text-xs text-slate-300">
-              Upload a photo or tag one already in this patient&apos;s library. For face recognition,
-              create the person in People, get consent, tag a clear single-face photo, then enroll it.
+              {faceRecognitionDemoMode
+                ? "Upload a photo or tag one already in this patient's library. In local demo mode, a tagged clear single-face photo can be enrolled directly."
+                : "Upload a photo or tag one already in this patient's library. For face recognition, create the person in People, get consent, tag a clear single-face photo, then enroll it."}
             </p>
           </div>
 

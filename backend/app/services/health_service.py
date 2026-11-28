@@ -19,6 +19,7 @@ class HealthService:
             service=self._settings.app_name,
             version=self._settings.app_version,
             environment=self._settings.app_env,
+            face_recognition_demo_mode=self._settings.face_recognition_demo_mode,
             timestamp=datetime.now(UTC),
         )
 

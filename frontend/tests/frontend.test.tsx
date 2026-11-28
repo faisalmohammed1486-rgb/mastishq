@@ -172,6 +172,7 @@ describe("UI Components", () => {
           version: "0.1.0",
           environment: "test",
           phase: "phase-10",
+          face_recognition_demo_mode: false,
           timestamp: "2026-11-27T00:00:00Z",
         },
         loading: false,

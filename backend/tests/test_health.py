@@ -1,6 +1,8 @@
 """Tests for Phase 0 health, readiness, and error-contract endpoints."""
 
+import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
 from app.core.config import Settings
 from app.main import create_app
@@ -24,7 +26,13 @@ def test_health_endpoint_returns_ok(client: TestClient) -> None:
     assert payload["service"] == "Masthishq"
     assert payload["environment"] == "test"
     assert payload["phase"] == "phase-0"
+    assert payload["face_recognition_demo_mode"] is False
     assert "timestamp" in payload
+
+
+def test_face_recognition_demo_mode_cannot_be_enabled_outside_development() -> None:
+    with pytest.raises(ValidationError, match="only available in development or test"):
+        Settings(app_env="production", face_recognition_demo_mode=True)
 
 
 def test_liveness_endpoint_returns_ok(client: TestClient) -> None:
