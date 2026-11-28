@@ -145,7 +145,7 @@ const FEATURE_TILES: FeatureTile[] = [
 // ---------------------------------------------------------------------------
 
 export default function PatientHomePage({ setRoute }: PatientHomePageProps) {
-  const { user, activePatient } = useAuth();
+  const { activePatient } = useAuth();
 
   const [status, setStatus] = useState<FeatureAvailabilityResponse | null>(
     null,
@@ -316,27 +316,6 @@ export default function PatientHomePage({ setRoute }: PatientHomePageProps) {
         </div>
       </section>
 
-      {/* Caregiver tools */}
-      {user?.role !== "patient" && (
-        <section aria-label="Caregiver tools">
-          <h3 className="mb-4 text-xl font-semibold text-slate-900">
-            Family and caregiver tools
-          </h3>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-            {FEATURE_TILES.filter((t) => !t.patientFacing).map((tile, idx) => {
-              const available = isAvailable(tile.id);
-              return (
-                <FeatureCard
-                  key={`${tile.id}-cg-${idx}`}
-                  tile={tile}
-                  available={available}
-                  onNavigate={() => setRoute(tile.route)}
-                />
-              );
-            })}
-          </div>
-        </section>
-      )}
 
       {/* Consent note */}
       {status && Object.values(status.feature_availability).some((v) => !v) && (

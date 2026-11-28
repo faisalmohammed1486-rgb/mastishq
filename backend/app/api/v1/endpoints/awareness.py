@@ -17,7 +17,7 @@ router = APIRouter(prefix="/patients/{patient_id}/awareness", tags=["Environment
 @router.post(
     "/analyze",
     response_model=EnvironmentalAwarenessResponse,
-    summary="Analyze a camera frame for everyday objects and verified memory cues",
+    summary="Analyze a camera frame for everyday objects and shared memory cues",
 )
 async def analyze_environment_frame(
     patient_id: UUID,
@@ -26,7 +26,7 @@ async def analyze_environment_frame(
     awareness_service: Annotated[EnvironmentalAwarenessService, Depends(get_awareness_service)],
     include_crops: Annotated[bool, Form()] = False,
 ) -> EnvironmentalAwarenessResponse:
-    """Detect objects asynchronously in memory and link approved memories without speculation."""
+    """Detect objects asynchronously in memory and link shared memories without speculation."""
     frame_bytes = await frame.read()
     return await asyncio.to_thread(
         awareness_service.analyze_frame,

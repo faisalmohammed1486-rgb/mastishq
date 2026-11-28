@@ -6,7 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.models.enums import ConsentStatus, SyncStatus, VerificationStatus
+from app.models.enums import ConsentStatus, SyncStatus
 
 
 class MemoryCategoryRead(BaseModel):
@@ -99,12 +99,6 @@ class MemoryUpdate(BaseModel):
     consent_status: ConsentStatus | None = None
 
 
-class MemoryVerifyRequest(BaseModel):
-    """Caregiver verification action on a memory."""
-
-    verification_status: VerificationStatus
-
-
 class MemoryRead(BaseModel):
     """Complete memory record with category, related people, images, and timeline metadata."""
 
@@ -121,6 +115,7 @@ class MemoryRead(BaseModel):
     event_group: str | None = None
     related_people_names: list[str]
     related_family_members: list[RelatedPersonSummary]
+    workflow_stage: str
     verification_status: str
     verified_by_user_id: UUID | None = None
     verified_at: datetime | None = None

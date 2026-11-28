@@ -4,8 +4,8 @@
 
 Masthishq separates data across three specialized storage layers, all keyed by `patient_id` for strict tenant/patient isolation:
 
-1. **PostgreSQL (System of Record):** Structured relational state, caregiver memberships, explicit consent grants, approval workflows, routines, medication reminders, conversation citations, and immutable audit logs.
-2. **Qdrant (Semantic Vector Store):** Dense embeddings for approved memories, person profiles, and object associations—used exclusively for semantic retrieval, always cross-checked against PostgreSQL authorization state.
+1. **PostgreSQL (System of Record):** Structured relational state, caregiver memberships, explicit consent grants, private drafts and shared memories, routines, medication reminders, conversation citations, and immutable audit logs.
+2. **Qdrant (Semantic Vector Store):** Dense embeddings for shared memories, consented person profiles, and object associations—used exclusively for semantic retrieval, always cross-checked against PostgreSQL authorization state.
 3. **Object Storage Abstraction (`local` / S3-compatible):** Encrypted-at-rest storage for family photographs and familiar voice recordings, referenced in PostgreSQL by opaque object keys (never public unauthenticated URLs).
 
 ---
@@ -41,7 +41,7 @@ erDiagram
 5. **`known_people`**
    - `id` (UUID PK), `patient_id` (FK), `name`, `relationship_to_patient`, `biography_note`, `face_embedding_ref` (nullable Qdrant point ID, populated only when `face_recognition` consent is active).
 6. **`memories`**
-   - `id` (UUID PK), `patient_id` (FK), `submitted_by_user_id` (FK), `approved_by_user_id` (FK nullable), `title`, `story_text`, `event_date`, `approval_status` (`pending | approved | rejected | archived`), `qdrant_point_id` (UUID nullable), `created_at`, `updated_at`.
+   - `id` (UUID PK), `patient_id` (FK), `submitted_by_user_id` (FK), `title`, `story_text`, `event_date`, `workflow_stage` (`draft | approved` for new writes; legacy values may remain), `consent_status`, `qdrant_point_id` (UUID nullable), `created_at`, `updated_at`.
 7. **`memory_media`**
    - `id` (UUID PK), `patient_id` (FK), `memory_id` (FK), `media_type` (`photo | audio`), `storage_key`, `mime_type`, `byte_size`, `checksum_sha256`, `created_at`.
 8. **`voice_messages`**
@@ -59,11 +59,11 @@ erDiagram
 ## 3. Qdrant Vector Design (Phase 2 & 4)
 
 - **Collection Strategy:**
-  - `mastishq_memories`: Dense text embeddings (e.g., 384-dim for `BAAI/bge-small-en-v1.5`) of approved memory titles, stories, and people tags.
+  - `mastishq_memories`: Dense text embeddings (e.g., 384-dim for `BAAI/bge-small-en-v1.5`) of shared memory titles, stories, and people tags.
   - `mastishq_faces` (Phase 4, consent-gated): InsightFace 512-dim embeddings for consented `known_people`.
 - **Mandatory Payload Fields & Isolation:**
-  - Every Qdrant point **must** include `patient_id` (indexed keyword), `record_id`, `approval_status`, and `updated_at`.
-  - Every similarity search **must** pass an explicit Qdrant `Filter` matching `patient_id == current_patient_id` and `approval_status == "approved"`.
+  - Every Qdrant point **must** include `patient_id` (indexed keyword), `memory_id`, `workflow_stage`, and `consent_status`.
+  - Every similarity search **must** pass an explicit Qdrant `Filter` matching `patient_id == current_patient_id`; the PostgreSQL check enforces shared status and consent.
   - Results returned from Qdrant are re-verified against PostgreSQL before surfacing to the patient.
 
 ---

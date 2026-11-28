@@ -14,7 +14,6 @@ from app.schemas.contribution import (
     CaregiverInvitationRead,
     ContributionCreate,
     ContributionRead,
-    ContributionReviewRequest,
     ContributionUpdate,
     InvitationAcceptByTokenRequest,
     VoiceContributionRead,
@@ -193,7 +192,7 @@ def create_contribution(
     current_user: Annotated[User, Depends(get_current_user)],
     service: Annotated[CaregiverContributionService, Depends(get_contribution_service)],
 ) -> ContributionRead:
-    """Create a family memory contribution in Draft or Submitted stage."""
+    """Create a private draft or immediately share a family memory."""
     return service.create_contribution(
         user=current_user,
         patient_id=patient_id,
@@ -225,7 +224,7 @@ def update_contribution(
 @router.post(
     "/patients/{patient_id}/contributions/{memory_id}/submit",
     response_model=ContributionRead,
-    summary="Submit a draft or rejected contribution for review",
+    summary="Share a draft contribution with the patient",
 )
 def submit_contribution(
     patient_id: UUID,
@@ -233,51 +232,11 @@ def submit_contribution(
     current_user: Annotated[User, Depends(get_current_user)],
     service: Annotated[CaregiverContributionService, Depends(get_contribution_service)],
 ) -> ContributionRead:
-    """Transition contribution from Draft/Rejected -> Submitted."""
+    """Publish a draft contribution directly to the patient."""
     return service.submit_contribution(
         user=current_user,
         patient_id=patient_id,
         memory_id=memory_id,
-    )
-
-
-@router.post(
-    "/patients/{patient_id}/contributions/{memory_id}/begin-review",
-    response_model=ContributionRead,
-    summary="Move a submitted contribution into Pending Review",
-)
-def begin_contribution_review(
-    patient_id: UUID,
-    memory_id: UUID,
-    current_user: Annotated[User, Depends(get_current_user)],
-    service: Annotated[CaregiverContributionService, Depends(get_contribution_service)],
-) -> ContributionRead:
-    """Transition contribution from Submitted -> Pending Review."""
-    return service.begin_review(
-        user=current_user,
-        patient_id=patient_id,
-        memory_id=memory_id,
-    )
-
-
-@router.post(
-    "/patients/{patient_id}/contributions/{memory_id}/review",
-    response_model=ContributionRead,
-    summary="Approve, reject, or mark a contribution pending review",
-)
-def review_contribution(
-    patient_id: UUID,
-    memory_id: UUID,
-    payload: ContributionReviewRequest,
-    current_user: Annotated[User, Depends(get_current_user)],
-    service: Annotated[CaregiverContributionService, Depends(get_contribution_service)],
-) -> ContributionRead:
-    """Approve or reject a submitted/pending-review contribution."""
-    return service.review_contribution(
-        user=current_user,
-        patient_id=patient_id,
-        memory_id=memory_id,
-        payload=payload,
     )
 
 

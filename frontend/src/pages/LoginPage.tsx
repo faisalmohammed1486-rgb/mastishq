@@ -64,7 +64,7 @@ export function LoginPage({ onSuccess, onNavigateRegister, onBack }: LoginPagePr
           </div>
           <h2 className="text-2xl font-bold text-white">Sign in to Masthishq</h2>
           <p className="text-sm text-slate-300">
-            Access your authorized patient spaces, memory timeline, and caregiver permissions.
+            After sign in, your account opens its dedicated Patient Assistive Mode or Caregiver & Family Portal.
           </p>
         </div>
 

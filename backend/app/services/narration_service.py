@@ -16,7 +16,6 @@ from app.models.enums import (
     ConsentScope,
     ConsentStatus,
     ContributionStage,
-    VerificationStatus,
 )
 from app.schemas.memory import MemoryNarrationResponse, NarrationFact
 from app.services.audit_service import AuditService
@@ -90,7 +89,7 @@ class MemoryNarrationService:
         patient_id: UUID,
         memory_id: UUID,
     ) -> MemoryNarrationResponse:
-        """Generate a short narrative grounded strictly in an approved memory record."""
+        """Generate a short narrative grounded strictly in a shared memory record."""
         ctx = self._authz.resolve_patient_access(
             user=user, patient_id=patient_id, requirement="view"
         )
@@ -100,12 +99,11 @@ class MemoryNarrationService:
             user=user, patient_id=patient_id, memory_id=memory_id
         )
         if (
-            memory.verification_status != VerificationStatus.VERIFIED.value
-            or memory.workflow_stage != ContributionStage.APPROVED.value
+            memory.workflow_stage != ContributionStage.APPROVED.value
             or memory.consent_status != ConsentStatus.GRANTED.value
         ):
             raise AppError(
-                message="Only caregiver-verified, consented memories can be narrated.",
+                message="Only shared, consented memories can be narrated.",
                 code="memory_not_approved_for_narration",
                 status_code=status.HTTP_403_FORBIDDEN,
             )

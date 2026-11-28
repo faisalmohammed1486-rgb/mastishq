@@ -6,7 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.models.enums import ConsentStatus, VerificationStatus
+from app.models.enums import ConsentStatus
 from app.schemas.memory import MemoryRead
 
 
@@ -54,12 +54,6 @@ class PersonEnrollmentConsentUpdate(BaseModel):
 
     status: ConsentStatus
     notes: str | None = Field(default=None, max_length=500)
-
-
-class PersonVerifyRequest(BaseModel):
-    """Caregiver verification action on an enrolled person profile."""
-
-    verification_status: VerificationStatus
 
 
 class FaceQualityReport(BaseModel):

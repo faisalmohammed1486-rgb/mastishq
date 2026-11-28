@@ -9,7 +9,6 @@ import {
 import {
   BookOpen,
   Calendar,
-  CheckCircle2,
   Clock,
   ImagePlus,
   Link2,
@@ -22,6 +21,7 @@ import {
 } from "lucide-react";
 import { AuthorizedImage } from "../components/AuthorizedImage";
 import { useAuth } from "../context/AuthContext";
+import { fetchBackendHealth } from "../services/health";
 import {
   createMemory,
   fetchPatientTimeline,
@@ -30,9 +30,10 @@ import {
   listPhotographs,
   narrateMemory,
   uploadPhotograph,
-  verifyMemory,
+  updatePhotograph,
 } from "../services/memories";
 import { createFamilyMember, listFamilyMembers } from "../services/patients";
+import { enrollExistingMemoryPhotograph } from "../services/people";
 import type {
   FamilyMember,
   MemoryCategory,
@@ -57,6 +58,7 @@ export function MemoryLanePage() {
   const [photographs, setPhotographs] = useState<MemoryImage[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [faceRecognitionDemoMode, setFaceRecognitionDemoMode] = useState(false);
 
   // Timeline controls & filters
   const [groupBy, setGroupBy] = useState<"year" | "event" | "chronological">("year");
@@ -104,6 +106,11 @@ export function MemoryLanePage() {
   const [photoUploadSuccess, setPhotoUploadSuccess] = useState<string | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const [linkTargets, setLinkTargets] = useState<Record<string, string>>({});
+  const [taggingPhotographId, setTaggingPhotographId] = useState<string | null>(null);
+  const [enrollingPhotographKey, setEnrollingPhotographKey] = useState<string | null>(null);
+  const [photographEnrollmentResults, setPhotographEnrollmentResults] = useState<
+    Record<string, string>
+  >({});
 
   const isCaregiverOrAdmin = user?.role === "caregiver" || user?.role === "administrator";
 
@@ -151,6 +158,7 @@ export function MemoryLanePage() {
     personFilter,
     includeUnknownDates,
     isCaregiverOrAdmin,
+    user,
     selectedMemory,
   ]);
 
@@ -158,6 +166,18 @@ export function MemoryLanePage() {
     void loadData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activePatient, groupBy, order, categorySlug, includeUnknownDates]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchBackendHealth(controller.signal)
+      .then((health) => setFaceRecognitionDemoMode(health.face_recognition_demo_mode))
+      .catch((err) => {
+        if (!controller.signal.aborted) {
+          setError(err instanceof Error ? err.message : "Unable to load recognition settings.");
+        }
+      });
+    return () => controller.abort();
+  }, []);
 
   if (!activePatient) {
     return (
@@ -271,6 +291,54 @@ export function MemoryLanePage() {
     }
   };
 
+  const handleEnrollPhotograph = async (
+    imageId: string,
+    familyMemberId: string,
+  ) => {
+    const key = `${imageId}:${familyMemberId}`;
+    setEnrollingPhotographKey(key);
+    setError(null);
+    setPhotographEnrollmentResults((results) => {
+      const { [key]: _previousResult, ...remaining } = results;
+      return remaining;
+    });
+    try {
+      const person = await enrollExistingMemoryPhotograph(
+        activePatient.id,
+        familyMemberId,
+        imageId,
+      );
+      setPhotographEnrollmentResults((results) => ({
+        ...results,
+        [key]: `Added to ${person.full_name}'s recognition profile (${person.embedding_count} enrolled photo${person.embedding_count === 1 ? "" : "s"}).`,
+      }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not enroll this photograph.");
+    } finally {
+      setEnrollingPhotographKey(null);
+    }
+  };
+
+  const handleTogglePhotographTag = async (
+    photograph: MemoryImage,
+    familyMemberId: string,
+  ) => {
+    const currentIds = photograph.tagged_family_members.map((person) => person.id);
+    const family_member_ids = currentIds.includes(familyMemberId)
+      ? currentIds.filter((id) => id !== familyMemberId)
+      : [...currentIds, familyMemberId];
+    setTaggingPhotographId(photograph.id);
+    setError(null);
+    try {
+      await updatePhotograph(activePatient.id, photograph.id, { family_member_ids });
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not tag this photograph.");
+    } finally {
+      setTaggingPhotographId(null);
+    }
+  };
+
   const handleNarrate = async (memory: MemoryRecord) => {
     setNarrating(true);
     setNarration(null);
@@ -293,16 +361,6 @@ export function MemoryLanePage() {
     window.speechSynthesis.speak(utterance);
   };
 
-  const handleVerify = async (memoryId: string, status: "verified" | "rejected") => {
-    setError(null);
-    try {
-      await verifyMemory(activePatient.id, memoryId, status);
-      await loadData();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Verification update failed.");
-    }
-  };
-
   const toggleId = (list: string[], id: string, setter: (next: string[]) => void) => {
     setter(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
   };
@@ -320,7 +378,7 @@ export function MemoryLanePage() {
               {activePatient.preferred_name || activePatient.display_name}&apos;s Memories
             </h2>
             <p className="mt-1 text-sm text-slate-300">
-              Calm, caregiver-verified moments organized by year and life event.
+              Family memories organized by year and life event.
             </p>
           </div>
 
@@ -627,7 +685,7 @@ export function MemoryLanePage() {
                 rows={3}
                 value={newDesc}
                 onChange={(e) => setNewDesc(e.target.value)}
-                placeholder="Enter only verified facts and warm context."
+                placeholder="Enter accurate facts and warm context."
                 className="w-full rounded-xl border border-navy-700 bg-navy-950 p-4 text-white"
               />
             </label>
@@ -651,8 +709,9 @@ export function MemoryLanePage() {
           <div>
             <h3 className="text-xl font-semibold text-white">Photograph Upload & Memory Linking</h3>
             <p className="text-xs text-slate-300">
-              Choose a photo first, then upload it. Captions, dates, descriptions, and family
-              member tags are optional.
+              {faceRecognitionDemoMode
+                ? "Upload a photo or tag one already in this patient's library. In local demo mode, a tagged clear single-face photo can be enrolled directly."
+                : "Upload a photo or tag one already in this patient's library. For face recognition, create the person in People, get consent, tag a clear single-face photo, then enroll it."}
             </p>
           </div>
 
@@ -802,6 +861,73 @@ export function MemoryLanePage() {
                   {photo.description && (
                     <p className="text-xs text-slate-300">{photo.description}</p>
                   )}
+                  {isCaregiverOrAdmin && familyMembers.length > 0 && (
+                    <div className="space-y-2 rounded-xl border border-sky-100 bg-sky-50 p-3">
+                      <p className="text-xs text-slate-700">Tag people in this photo:</p>
+                      <div className="flex flex-wrap gap-2">
+                        {familyMembers.map((person) => {
+                          const isTagged = photo.tagged_family_members.some(
+                            (taggedPerson) => taggedPerson.id === person.id,
+                          );
+                          return (
+                            <button
+                              key={person.id}
+                              type="button"
+                              disabled={taggingPhotographId === photo.id}
+                              onClick={() =>
+                                void handleTogglePhotographTag(photo, person.id)
+                              }
+                              className={`min-h-9 rounded-lg px-3 text-xs font-semibold ${
+                                isTagged
+                                  ? "bg-sky-700 text-white"
+                                  : "border border-sky-300 bg-white text-sky-900"
+                              } disabled:opacity-60`}
+                            >
+                              {isTagged ? "Tagged: " : "Tag "}
+                              {person.full_name}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                  {isCaregiverOrAdmin && familyMembers.length === 0 && (
+                    <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                      Add the person and relationship in People before tagging this photo for recognition.
+                    </p>
+                  )}
+                  {isCaregiverOrAdmin && photo.tagged_family_members.length > 0 && (
+                    <div className="space-y-2 rounded-xl border border-sky-100 bg-sky-50 p-3">
+                      <p className="text-xs text-slate-700">
+                        For face recognition, choose a tagged person below. Use a clear photo of
+                        one face; group photos are not enrolled.
+                      </p>
+                      {photo.tagged_family_members.map((person) => {
+                        const enrollmentKey = `${photo.id}:${person.id}`;
+                        return (
+                          <div key={person.id} className="space-y-1">
+                            <button
+                              type="button"
+                              disabled={enrollingPhotographKey !== null}
+                              onClick={() =>
+                                void handleEnrollPhotograph(photo.id, person.id)
+                              }
+                              className="min-h-9 rounded-lg bg-sky-700 px-3 text-xs font-semibold text-white hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-60"
+                            >
+                              {enrollingPhotographKey === enrollmentKey
+                                ? "Checking photo..."
+                                : `Use for ${person.full_name}'s face recognition`}
+                            </button>
+                            {photographEnrollmentResults[enrollmentKey] && (
+                              <p role="status" className="text-xs font-medium text-emerald-800">
+                                {photographEnrollmentResults[enrollmentKey]}
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                   <div className="flex items-center gap-2">
                     <select
                       value={linkTargets[photo.id] ?? photo.memory_id ?? ""}
@@ -879,17 +1005,12 @@ export function MemoryLanePage() {
                         <span className="rounded-lg border border-violet-400/30 bg-violet-500/15 px-3 py-1 text-xs font-semibold text-violet-200">
                           {memory.category.name}
                         </span>
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold ${
-                            memory.verification_status === "verified"
-                              ? "bg-emerald-500/20 text-emerald-200"
-                              : "bg-amber-500/20 text-amber-200"
-                          }`}
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          {memory.verification_status === "verified"
-                            ? "Caregiver Approved"
-                            : "Pending Approval"}
+                        <span className="rounded-full bg-emerald-500/20 px-3 py-1 text-xs font-semibold text-emerald-200">
+                          {memory.workflow_stage === "approved"
+                            ? "Shared with patient"
+                            : memory.workflow_stage === "draft"
+                              ? "Draft"
+                              : "Not shared"}
                         </span>
                       </div>
 
@@ -936,15 +1057,6 @@ export function MemoryLanePage() {
                         View & Narrate
                       </button>
 
-                      {isCaregiverOrAdmin && memory.verification_status !== "verified" && (
-                        <button
-                          type="button"
-                          onClick={() => void handleVerify(memory.id, "verified")}
-                          className="min-h-11 rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-4 text-xs font-semibold text-emerald-100 hover:bg-emerald-500/25"
-                        >
-                          Approve
-                        </button>
-                      )}
                     </div>
                   </article>
                 ))}
@@ -1003,7 +1115,7 @@ export function MemoryLanePage() {
 
                   <button
                     type="button"
-                    disabled={narrating || selectedMemory.verification_status !== "verified"}
+                    disabled={narrating || selectedMemory.workflow_stage !== "approved"}
                     onClick={() => void handleNarrate(selectedMemory)}
                     className="min-h-11 rounded-xl bg-violet-500 px-5 text-sm font-semibold text-white transition hover:bg-violet-400 disabled:cursor-not-allowed disabled:opacity-50"
                   >
@@ -1011,9 +1123,9 @@ export function MemoryLanePage() {
                   </button>
                 </div>
 
-                {selectedMemory.verification_status !== "verified" && (
+                {selectedMemory.workflow_stage !== "approved" && (
                   <p className="mt-2 text-xs text-amber-200">
-                    Narration is enabled only after primary caregiver approval.
+                    Share this memory with the patient before narrating it.
                   </p>
                 )}
 

@@ -80,7 +80,7 @@ class VoiceContributionRead(BaseModel):
 
 
 class ContributionCreate(BaseModel):
-    """Payload for a family caregiver creating a draft or submitted memory contribution."""
+    """Payload for creating a private draft or shared caregiver memory."""
 
     title: str = Field(min_length=2, max_length=255)
     description: str = Field(min_length=3, max_length=5000)
@@ -96,7 +96,7 @@ class ContributionCreate(BaseModel):
 
 
 class ContributionUpdate(BaseModel):
-    """Payload for editing an unapproved draft or rejected contribution before resubmission."""
+    """Payload for editing a private draft before sharing."""
 
     title: str | None = Field(default=None, min_length=2, max_length=255)
     description: str | None = Field(default=None, min_length=3, max_length=5000)
@@ -110,16 +110,8 @@ class ContributionUpdate(BaseModel):
     family_member_ids: list[UUID] | None = None
 
 
-class ContributionReviewRequest(BaseModel):
-    """Primary caregiver review transition: Pending Review -> Approved or Rejected."""
-
-    decision: Literal["pending_review", "approved", "rejected"]
-    review_notes: str | None = Field(default=None, max_length=1000)
-    rejection_reason: str | None = Field(default=None, max_length=1000)
-
-
 class ContributionRead(BaseModel):
-    """Enriched contribution item including contributor, reviewer, images, and voice notes."""
+    """Enriched contribution item including contributor, publication state, and media."""
 
     id: UUID
     patient_id: UUID
@@ -153,7 +145,7 @@ class ContributionRead(BaseModel):
 
 
 class CaregiverDashboardResponse(BaseModel):
-    """Aggregated caregiver network dashboard for reviewing, managing, and auditing."""
+    """Aggregated caregiver network dashboard for managing and auditing."""
 
     patient_id: UUID
     family_members: list[FamilyMemberRead] = Field(default_factory=list)

@@ -9,8 +9,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.config import Settings
-from app.models import Memory, MemoryImage
-from app.models.enums import ConsentScope, ConsentStatus, SyncStatus, VerificationStatus
+from app.models import Memory
+from app.models.enums import ConsentScope, ConsentStatus, ContributionStage, SyncStatus
 from app.services.authorization_service import AuthorizationService
 from app.services.embedding_service import EmbeddingProvider
 
@@ -203,7 +203,6 @@ class QdrantMemoryStore:
         query: str,
         limit: int = 10,
         category_slug: str | None = None,
-        only_verified: bool = True,
     ) -> tuple[list[QdrantSearchMatch], bool]:
         """Execute a strictly patient-filtered semantic vector search.
 
@@ -222,13 +221,6 @@ class QdrantMemoryStore:
                 match=models.MatchValue(value=ConsentStatus.GRANTED.value),
             ),
         ]
-        if only_verified:
-            must_conditions.append(
-                models.FieldCondition(
-                    key="verification_status",
-                    match=models.MatchValue(value=VerificationStatus.VERIFIED.value),
-                )
-            )
         if category_slug:
             must_conditions.append(
                 models.FieldCondition(
@@ -304,7 +296,7 @@ class QdrantMemoryStore:
         for mem in memories:
             eligible = (
                 mem.consent_status == ConsentStatus.GRANTED.value
-                and mem.verification_status != VerificationStatus.REJECTED.value
+                and mem.workflow_stage == ContributionStage.APPROVED.value
             )
             if eligible:
                 if self.upsert_memory(mem):

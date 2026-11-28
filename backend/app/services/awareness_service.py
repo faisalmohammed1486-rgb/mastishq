@@ -1,4 +1,4 @@
-"""Environmental awareness service linking YOLO detections to verified memories safely."""
+"""Environmental awareness service linking YOLO detections to shared memories safely."""
 
 from datetime import UTC, datetime
 from uuid import UUID
@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.core.config import Settings
 from app.models import Memory, MemoryImage, User
-from app.models.enums import ConsentScope, ConsentStatus, VerificationStatus
+from app.models.enums import ConsentScope, ConsentStatus, ContributionStage
 from app.schemas.awareness import (
     BoundingBox,
     DetectedObjectItem,
@@ -40,7 +40,7 @@ OBJECT_SEARCH_HINTS: dict[str, str] = {
 
 
 class EnvironmentalAwarenessService:
-    """Processes camera frames in memory and links detected objects to verified memories."""
+    """Processes camera frames in memory and links detected objects to shared memories."""
 
     def __init__(
         self,
@@ -74,7 +74,7 @@ class EnvironmentalAwarenessService:
         frame_bytes: bytes,
         include_crops: bool = False,
     ) -> EnvironmentalAwarenessResponse:
-        """Detect everyday objects and pair them with approved memories without speculation."""
+        """Detect everyday objects and pair them with shared memories without speculation."""
         self.authorize_frame_analysis(user=user, patient_id=patient_id)
         now = datetime.now(UTC)
 
@@ -223,7 +223,7 @@ class EnvironmentalAwarenessService:
             if memories:
                 return (
                     "This looks like one of your family photographs. Your family added "
-                    f"{len(memories)} approved memory record(s) linked to photographs.",
+                    f"{len(memories)} shared memory record(s) linked to photographs.",
                     False,
                     memories,
                 )
@@ -240,7 +240,7 @@ class EnvironmentalAwarenessService:
         return (f"Detected a {readable}.", False, [])
 
     def _retrieve_verified_photo_memories(self, *, patient_id: UUID) -> list[MemoryRead]:
-        """Return caregiver-approved, consented memories that have attached photographs."""
+        """Return shared, consented memories that have attached photographs."""
         rows = list(
             self._db.scalars(
                 select(Memory)
@@ -252,8 +252,8 @@ class EnvironmentalAwarenessService:
                 .join(MemoryImage, MemoryImage.memory_id == Memory.id)
                 .where(
                     Memory.patient_id == patient_id,
-                    Memory.verification_status == VerificationStatus.VERIFIED.value,
                     Memory.consent_status == ConsentStatus.GRANTED.value,
+                    Memory.workflow_stage == ContributionStage.APPROVED.value,
                 )
                 .order_by(Memory.created_at.desc())
                 .limit(3)

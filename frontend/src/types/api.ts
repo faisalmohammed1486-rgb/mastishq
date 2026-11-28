@@ -4,6 +4,7 @@ export interface HealthStatus {
   version: string;
   environment: string;
   phase: string;
+  face_recognition_demo_mode: boolean;
   timestamp: string;
 }
 
@@ -202,6 +203,7 @@ export interface MemoryRecord {
   event_group: string | null;
   related_people_names: string[];
   related_family_members: RelatedPersonSummary[];
+  workflow_stage: ContributionStage;
   verification_status: "pending" | "verified" | "rejected";
   verified_by_user_id: string | null;
   verified_at: string | null;

@@ -15,14 +15,15 @@ Implemented entities (all using UUID primary keys, foreign keys, indexes, and UT
 
 ---
 
-## 2. Memory Lifecycle & Verification
+## 2. Memory Lifecycle & Sharing
 
 - **Create (`POST /api/v1/patients/{patient_id}/memories`):**
   - Requires `manage_memories` access and active `memory_storage` consent.
-  - Primary caregivers and administrators produce `verified` memories immediately; contributor caregivers submit `pending` memories for verification.
+  - Memories are shared immediately; no caregiver verification step is required.
   - Triggers Qdrant upsert when `semantic_indexing` consent is active.
-- **Verify / Reject (`POST /api/v1/patients/{patient_id}/memories/{memory_id}/verify`):**
-  - Requires `primary` caregiver or administrator; records `verified_by_user_id` and `verified_at` and updates Qdrant (`upsert` or `delete`).
+- **Caregiver contributions:**
+  - Caregivers may save a private draft or share directly with the patient.
+  - Drafts remain private; the submit endpoint publishes a draft without a review queue.
 - **Update & Delete (`PATCH` / `DELETE`):**
   - Synchronizes PostgreSQL changes to Qdrant and cleans up stored image files on delete.
 - **Image Attachments (`POST` / `GET /api/v1/patients/{patient_id}/memories/{memory_id}/images/...`):**
@@ -33,7 +34,7 @@ Implemented entities (all using UUID primary keys, foreign keys, indexes, and UT
 ## 3. Qdrant Vector Synchronization
 
 Implemented in `backend/app/services/qdrant_service.py` (`QdrantMemoryStore`) and `backend/app/services/embedding_service.py` (`EmbeddingProvider`):
-- Collection `{QDRANT_COLLECTION_PREFIX}_{QDRANT_MEMORIES_COLLECTION}` with cosine similarity and keyword payload indexes on `patient_id`, `category_slug`, `verification_status`, and `consent_status`.
+- Collection `{QDRANT_COLLECTION_PREFIX}_{QDRANT_MEMORIES_COLLECTION}` with cosine similarity and keyword payload indexes on `patient_id`, `category_slug`, `workflow_stage`, and `consent_status`.
 - Modular `EmbeddingProvider` supports `DeterministicHashEmbeddingProvider` (offline/macOS-safe default) and `OpenAICompatibleEmbeddingProvider` (with automatic fallback).
 - Every vector query **must** pass `Filter(must=[FieldCondition(key="patient_id", match=MatchValue(value=str(patient_id))), ...])` plus a defense-in-depth payload check.
 - `POST /api/v1/patients/{patient_id}/memories/sync` reconciles PostgreSQL and Qdrant (`sync_status`: `pending | synced | failed | deleted`).
@@ -43,7 +44,7 @@ Implemented in `backend/app/services/qdrant_service.py` (`QdrantMemoryStore`) an
 ## 4. Unified Memory Retrieval
 
 Implemented in `backend/app/services/retrieval_service.py` (`GET /api/v1/patients/{patient_id}/memories/search`):
-- Supports `mode` (`hybrid`, `semantic`, `keyword`), `q`, `category`, `person`, `date_from`, `date_to`, and `include_unverified` (forced `false` for `Patient` role).
+- Supports `mode` (`hybrid`, `semantic`, `keyword`), `q`, `category`, `person`, `date_from`, `date_to`, and the legacy `include_unverified` flag. Patient-role retrieval always excludes private drafts.
 - Returns `MemorySearchResponse` with `source_id`, combined relevance `score`, `match_reasons`, `degraded_semantic` flag, and full memory metadata.
 
 ---
@@ -58,5 +59,5 @@ Implemented in `backend/app/services/retrieval_service.py` (`GET /api/v1/patient
   - Reuses `MemoryImage` and `LocalObjectStorage`. Supports captions, descriptions, `taken_date` / `taken_date_label`, explicit `FamilyMember` tagging, and linking existing photographs to memories.
   - Never infers person identity or event history from image pixels alone.
 - **Grounded Narration (`POST /api/v1/patients/{patient_id}/memories/{memory_id}/narrate`):**
-  - Enforces `ai_storytelling` consent and `verified` approval status.
-  - Extracts strictly verified facts from PostgreSQL and calls Groq (`GROQ_MODEL`) instructing it to use only supplied facts; falls back deterministically (`deterministic-fallback`) if `GROQ_API_KEY` is unset or Groq is unavailable.
+  - Enforces `ai_storytelling` consent and requires the memory to be shared with the patient.
+  - Extracts explicit facts from PostgreSQL and calls Groq (`GROQ_MODEL`) instructing it to use only supplied facts; falls back deterministically (`deterministic-fallback`) if `GROQ_API_KEY` is unset or Groq is unavailable.

@@ -80,7 +80,7 @@ def test_permanent_code_requires_approval_before_contributor_access(client: Test
     visible_patients = client.get("/api/v1/patients", headers=contributor).json()
     assert [patient["id"] for patient in visible_patients] == [patient_id]
 
-    # A linked contributor can add a memory, which stays in the review queue.
+    # A linked contributor can share a memory immediately.
     contribution = client.post(
         f"/api/v1/patients/{patient_id}/contributions",
         headers=contributor,
@@ -93,13 +93,13 @@ def test_permanent_code_requires_approval_before_contributor_access(client: Test
         },
     )
     assert contribution.status_code == 201, contribution.text
-    assert contribution.json()["workflow_stage"] == "submitted"
+    assert contribution.json()["workflow_stage"] == "approved"
     dashboard = client.get(
         f"/api/v1/patients/{patient_id}/contributions/dashboard",
         headers=primary,
     )
     assert dashboard.status_code == 200, dashboard.text
-    assert [item["id"] for item in dashboard.json()["pending_submissions"]] == [
+    assert [item["id"] for item in dashboard.json()["approved_submissions"]] == [
         contribution.json()["id"]
     ]
 

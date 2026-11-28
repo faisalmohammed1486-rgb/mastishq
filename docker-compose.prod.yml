@@ -35,6 +35,7 @@ services:
       - .env.prod
     environment:
       BACKEND_PORT: 8000
+      FACE_RECOGNITION_DEMO_MODE: "false"
       LOCAL_STORAGE_PATH: /app/storage
     volumes:
       - mastishq_prod_storage:/app/storage

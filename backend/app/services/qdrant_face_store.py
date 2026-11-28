@@ -1,4 +1,4 @@
-"""Patient-isolated Qdrant store for consented family member face embeddings."""
+"""Patient-isolated Qdrant store for family member face embeddings."""
 
 import logging
 from dataclasses import dataclass
@@ -128,30 +128,41 @@ class QdrantFaceStore:
         patient_id: UUID,
         query_vector: list[float],
         limit: int = 20,
+        include_pending: bool = False,
     ) -> tuple[list[FaceMatchCandidate], bool]:
-        """Search enrolled, verified, consented faces strictly for patient_id."""
+        """Search active faces for a patient, optionally including local demo enrollments."""
         if not self.ensure_collection(vector_dimension=len(query_vector)):
             return [], True
 
-        query_filter = models.Filter(
-            must=[
+        must = [
+            models.FieldCondition(
+                key="patient_id",
+                match=models.MatchValue(value=str(patient_id)),
+            ),
+            models.FieldCondition(
+                key="is_active",
+                match=models.MatchValue(value="true"),
+            ),
+        ]
+        must_not = []
+        if include_pending:
+            must_not.append(
                 models.FieldCondition(
-                    key="patient_id",
-                    match=models.MatchValue(value=str(patient_id)),
-                ),
+                    key="enrollment_consent_status",
+                    match=models.MatchValue(value="revoked"),
+                )
+            )
+        else:
+            must.append(
                 models.FieldCondition(
                     key="enrollment_consent_status",
                     match=models.MatchValue(value="granted"),
-                ),
-                models.FieldCondition(
-                    key="verification_status",
-                    match=models.MatchValue(value="verified"),
-                ),
-                models.FieldCondition(
-                    key="is_active",
-                    match=models.MatchValue(value="true"),
-                ),
-            ]
+                )
+            )
+
+        query_filter = models.Filter(
+            must=must,
+            must_not=must_not,
         )
 
         try:

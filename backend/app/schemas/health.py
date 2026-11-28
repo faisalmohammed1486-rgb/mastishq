@@ -21,6 +21,7 @@ class HealthResponse(BaseModel):
     version: str
     environment: str
     phase: str = Field(default="phase-0")
+    face_recognition_demo_mode: bool = False
     timestamp: datetime
 
 

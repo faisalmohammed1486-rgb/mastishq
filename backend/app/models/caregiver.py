@@ -332,7 +332,7 @@ class FamilyMember(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     verification_status: Mapped[str] = mapped_column(
         String(32),
-        default=VerificationStatus.PENDING.value,
+        default=VerificationStatus.VERIFIED.value,
         index=True,
         nullable=False,
     )

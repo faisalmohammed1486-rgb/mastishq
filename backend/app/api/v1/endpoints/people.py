@@ -1,22 +1,24 @@
-"""Consent-based People Memory, face enrollment, recognition, and calibration endpoints."""
+"""People Memory, face enrollment, recognition, consent, and calibration endpoints."""
 
 from typing import Annotated
+from urllib.parse import quote
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Response, UploadFile, status
 
-from app.api.deps import get_current_user, get_db, get_people_service
+from app.api.deps import get_current_user, get_memory_service, get_people_service
+from app.core.exceptions import AppError
 from app.models import User
 from app.schemas.people import (
     PersonEnrollmentConsentUpdate,
     PersonProfileRead,
-    PersonVerifyRequest,
     RecognitionResponse,
     ThresholdEvaluationRequest,
     ThresholdEvaluationResponse,
 )
 from app.services.authorization_service import AuthorizationService
 from app.services.face_calibration import evaluate_threshold_calibration
+from app.services.memory_service import MemoryService
 from app.services.people_service import PeopleMemoryService
 from sqlalchemy.orm import Session
 
@@ -70,33 +72,12 @@ async def update_person_enrollment_consent(
     return PersonProfileRead.model_validate(person, from_attributes=True)
 
 
-@router.post(
-    "/{person_id}/verify",
-    response_model=PersonProfileRead,
-    summary="Verify or reject a family member profile",
-)
-async def verify_person(
-    patient_id: UUID,
-    person_id: UUID,
-    payload: PersonVerifyRequest,
-    current_user: Annotated[User, Depends(get_current_user)],
-    people_service: Annotated[PeopleMemoryService, Depends(get_people_service)],
-) -> PersonProfileRead:
-    """Approve or reject a family member profile for recognition."""
-    person = people_service.verify_person(
-        user=current_user,
-        patient_id=patient_id,
-        family_member_id=person_id,
-        payload=payload,
-    )
-    return PersonProfileRead.model_validate(person, from_attributes=True)
-
 
 @router.post(
     "/{person_id}/enroll",
     response_model=PersonProfileRead,
     status_code=status.HTTP_201_CREATED,
-    summary="Enroll one or more photographs for a consented family member",
+    summary="Enroll one or more photographs for a family member",
 )
 async def enroll_person_photos(
     patient_id: UUID,
@@ -125,6 +106,44 @@ async def enroll_person_photos(
     return PersonProfileRead.model_validate(person, from_attributes=True)
 
 
+@router.post(
+    "/{person_id}/enroll-from-photograph/{image_id}",
+    response_model=PersonProfileRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Enroll a tagged Memory Lane photograph for a family member",
+)
+async def enroll_memory_lane_photograph(
+    patient_id: UUID,
+    person_id: UUID,
+    image_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    memory_service: Annotated[MemoryService, Depends(get_memory_service)],
+    people_service: Annotated[PeopleMemoryService, Depends(get_people_service)],
+) -> PersonProfileRead:
+    """Create a face embedding from an explicitly tagged patient photograph."""
+    image, content = memory_service.get_image_content(
+        user=current_user,
+        patient_id=patient_id,
+        image_id=image_id,
+    )
+    if person_id not in {member.id for member in image.tagged_family_members}:
+        raise AppError(
+            message="Tag this family member on the photograph before face enrollment.",
+            code="person_not_tagged_on_photograph",
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        )
+
+    person = people_service.enroll_memory_lane_photograph(
+        user=current_user,
+        patient_id=patient_id,
+        family_member_id=person_id,
+        filename=image.original_filename,
+        content=content,
+        mime_type=image.mime_type,
+    )
+    return PersonProfileRead.model_validate(person, from_attributes=True)
+
+
 @router.get(
     "/{person_id}/photos/{photo_id}",
     summary="Download a patient-authorized enrollment photograph",
@@ -147,7 +166,9 @@ async def download_enrollment_photo(
         content=content,
         media_type=photo.mime_type,
         headers={
-            "Content-Disposition": f'inline; filename="{photo.original_filename}"',
+            "Content-Disposition": (
+                f"inline; filename*=UTF-8''{quote(photo.original_filename, safe='')}"
+            ),
             "X-Content-Type-Options": "nosniff",
         },
     )
@@ -184,7 +205,7 @@ async def recognize_person(
     current_user: Annotated[User, Depends(get_current_user)],
     people_service: Annotated[PeopleMemoryService, Depends(get_people_service)],
 ) -> RecognitionResponse:
-    """Run the 9-step face recognition pipeline without retaining the camera frame."""
+    """Run face recognition without retaining the camera frame."""
     frame_bytes = await frame.read()
     return people_service.recognize_frame(
         user=current_user,

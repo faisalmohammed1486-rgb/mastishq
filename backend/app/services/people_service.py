@@ -1,5 +1,6 @@
-"""Consent-based People Memory enrollment, recognition, and embedding lifecycle service."""
+"""People Memory enrollment, recognition, consent, and embedding lifecycle service."""
 
+import hashlib
 from collections import defaultdict
 from datetime import UTC, datetime
 from uuid import UUID
@@ -12,6 +13,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.core.config import Settings
 from app.core.exceptions import AppError
 from app.models import (
+    ConsentRecord,
     FaceEmbeddingRecord,
     FamilyMember,
     FamilyMemberPhoto,
@@ -24,7 +26,6 @@ from app.schemas.people import (
     FaceQualityReport,
     PersonEnrollmentConsentUpdate,
     PersonProfileRead,
-    PersonVerifyRequest,
     RecognitionResponse,
 )
 from app.services.audit_service import AuditService
@@ -35,7 +36,7 @@ from app.services.retrieval_service import MemoryRetrievalService
 
 
 class PeopleMemoryService:
-    """Manages family member enrollment, recognition, consent revocation, and introductions."""
+    """Manage family recognition under configured consent and demo-mode policies."""
 
     def __init__(
         self,
@@ -57,8 +58,8 @@ class PeopleMemoryService:
         self._audit = AuditService(db)
 
     def list_people(self, *, user: User, patient_id: UUID) -> list[FamilyMember]:
-        """List enrolled family members for an authorized patient."""
-        ctx = self._authz.resolve_patient_access(
+        """List family profiles so the patient can review and consent to enrollment."""
+        self._authz.resolve_patient_access(
             user=user, patient_id=patient_id, requirement="view"
         )
         stmt = (
@@ -67,11 +68,6 @@ class PeopleMemoryService:
             .where(FamilyMember.patient_id == patient_id)
             .order_by(FamilyMember.full_name)
         )
-        if ctx.is_patient_owner:
-            stmt = stmt.where(
-                FamilyMember.verification_status == VerificationStatus.VERIFIED.value,
-                FamilyMember.enrollment_consent_status == ConsentStatus.GRANTED.value,
-            )
         return list(self._db.scalars(stmt).unique().all())
 
     def get_person(
@@ -82,12 +78,14 @@ class PeopleMemoryService:
             user=user, patient_id=patient_id, requirement="view"
         )
         person = self._load_person(patient_id, family_member_id)
-        if ctx.is_patient_owner and (
-            person.verification_status != VerificationStatus.VERIFIED.value
-            or person.enrollment_consent_status != ConsentStatus.GRANTED.value
-        ):
+        is_unavailable_to_patient = (
+            person.enrollment_consent_status == ConsentStatus.REVOKED.value
+            if self._settings.face_recognition_demo_mode
+            else person.enrollment_consent_status != ConsentStatus.GRANTED.value
+        )
+        if ctx.is_patient_owner and is_unavailable_to_patient:
             raise AppError(
-                message="Person profile is not available in Patient Mode.",
+                message="This family member's face profile is not available.",
                 code="person_not_accessible",
                 status_code=status.HTTP_403_FORBIDDEN,
             )
@@ -130,59 +128,6 @@ class PeopleMemoryService:
         self._db.commit()
         return self._load_person(patient_id, family_member_id)
 
-    def verify_person(
-        self,
-        *,
-        user: User,
-        patient_id: UUID,
-        family_member_id: UUID,
-        payload: PersonVerifyRequest,
-    ) -> FamilyMember:
-        """Verify or reject a family member profile and sync Qdrant active flags."""
-        self._authz.resolve_patient_access(
-            user=user, patient_id=patient_id, requirement="verify_memories"
-        )
-        person = self._load_person(patient_id, family_member_id)
-        person.verification_status = payload.verification_status.value
-        person.verified_by_user_id = user.id
-        person.verified_at = datetime.now(UTC)
-
-        if payload.verification_status == VerificationStatus.REJECTED:
-            self._purge_person_embeddings(person)
-        else:
-            embeddings = list(
-                self._db.scalars(
-                    select(FaceEmbeddingRecord).where(
-                        FaceEmbeddingRecord.family_member_id == person.id,
-                        FaceEmbeddingRecord.is_active.is_(True),
-                    )
-                ).all()
-            )
-            for emb in embeddings:
-                self._face_store.upsert_face_embedding(
-                    embedding_id=emb.id,
-                    patient_id=patient_id,
-                    family_member_id=person.id,
-                    photo_id=emb.photo_id,
-                    vector=emb.embedding_vector,
-                    enrollment_consent_status=person.enrollment_consent_status,
-                    verification_status=person.verification_status,
-                    is_active=True,
-                )
-
-        self._db.add(person)
-        self._audit.record(
-            action="person.verify",
-            resource_type="family_member",
-            actor_user_id=user.id,
-            patient_id=patient_id,
-            resource_id=person.id,
-            details={"verification_status": payload.verification_status.value},
-            commit=False,
-        )
-        self._db.commit()
-        return self._load_person(patient_id, family_member_id)
-
     def enroll_photos(
         self,
         *,
@@ -191,21 +136,14 @@ class PeopleMemoryService:
         family_member_id: UUID,
         files: list[tuple[str, bytes, str]],
     ) -> FamilyMember:
-        """Enroll one or more photographs for a consented family member."""
-        ctx = self._authz.resolve_patient_access(
+        """Enroll photographs for a family member under the configured consent policy."""
+        self._authz.resolve_patient_access(
             user=user, patient_id=patient_id, requirement="manage_memories"
         )
-        self._authz.require_consent(patient_id, ConsentScope.FACE_RECOGNITION)
+        self._require_face_recognition_enabled(patient_id)
 
         person = self._load_person(patient_id, family_member_id)
-        if person.enrollment_consent_status != ConsentStatus.GRANTED.value:
-            raise AppError(
-                message=(
-                    "Biometric enrollment consent for this family member must be granted first."
-                ),
-                code="person_enrollment_consent_required",
-                status_code=status.HTTP_403_FORBIDDEN,
-            )
+        self._require_person_enrollment_enabled(person)
 
         if not files:
             raise AppError(
@@ -215,13 +153,8 @@ class PeopleMemoryService:
             )
 
         now = datetime.now(UTC)
-        if (
-            ctx.can_verify_memories
-            and person.verification_status == VerificationStatus.PENDING.value
-        ):
-            person.verification_status = VerificationStatus.VERIFIED.value
-            person.verified_by_user_id = user.id
-            person.verified_at = now
+        person.verification_status = VerificationStatus.VERIFIED.value
+        person.verified_at = now
 
         enrolled_now = 0
         for filename, content, mime_type in files:
@@ -308,6 +241,47 @@ class PeopleMemoryService:
         )
         self._db.commit()
         return self._load_person(patient_id, family_member_id)
+
+    def enroll_memory_lane_photograph(
+        self,
+        *,
+        user: User,
+        patient_id: UUID,
+        family_member_id: UUID,
+        filename: str,
+        content: bytes,
+        mime_type: str,
+    ) -> FamilyMember:
+        """Enroll a tagged Memory Lane photo once under the configured consent policy."""
+        self._authz.resolve_patient_access(
+            user=user, patient_id=patient_id, requirement="manage_memories"
+        )
+        self._require_face_recognition_enabled(patient_id)
+        person = self._load_person(patient_id, family_member_id)
+        self._require_person_enrollment_enabled(person)
+
+        checksum = hashlib.sha256(content).hexdigest()
+        already_enrolled = self._db.scalar(
+            select(FaceEmbeddingRecord.id)
+            .join(
+                FamilyMemberPhoto,
+                FaceEmbeddingRecord.photo_id == FamilyMemberPhoto.id,
+            )
+            .where(
+                FaceEmbeddingRecord.family_member_id == person.id,
+                FaceEmbeddingRecord.is_active.is_(True),
+                FamilyMemberPhoto.checksum_sha256 == checksum,
+            )
+        )
+        if already_enrolled is not None:
+            return person
+
+        return self.enroll_photos(
+            user=user,
+            patient_id=patient_id,
+            family_member_id=family_member_id,
+            files=[(filename, content, mime_type)],
+        )
 
     def get_enrollment_photo_content(
         self,
@@ -403,7 +377,7 @@ class PeopleMemoryService:
         self._authz.resolve_patient_access(
             user=user, patient_id=patient_id, requirement="view"
         )
-        self._authz.require_consent(patient_id, ConsentScope.FACE_RECOGNITION)
+        self._require_face_recognition_enabled(patient_id)
 
         threshold = self._settings.face_recognition_threshold
         extraction = self._pipeline.process_frame(frame_bytes)
@@ -459,6 +433,7 @@ class PeopleMemoryService:
         scores_by_member = self._compare_enrolled_embeddings(
             patient_id=patient_id,
             query_vector=extraction.embedding,
+            include_pending=self._settings.face_recognition_demo_mode,
         )
         if not scores_by_member:
             self._audit.record(
@@ -473,7 +448,8 @@ class PeopleMemoryService:
                 patient_id=patient_id,
                 threshold_used=threshold,
                 introduction=(
-                    "I do not recognize this person from your enrolled family directory."
+                    "No family face photos are enrolled for this patient yet. Add a clear photo "
+                    "to the family member's profile, then try again."
                 ),
                 quality=quality_report,
                 frame_retained=False,
@@ -529,9 +505,9 @@ class PeopleMemoryService:
             )
 
         person = self._load_person(patient_id, best_member_id)
-        if (
-            person.verification_status != VerificationStatus.VERIFIED.value
-            or person.enrollment_consent_status != ConsentStatus.GRANTED.value
+        if person.enrollment_consent_status == ConsentStatus.REVOKED.value or (
+            not self._settings.face_recognition_demo_mode
+            and person.enrollment_consent_status != ConsentStatus.GRANTED.value
         ):
             return RecognitionResponse(
                 status="unknown",
@@ -544,7 +520,7 @@ class PeopleMemoryService:
                 frame_retained=False,
             )
 
-        # Step 9: Retrieve verified memories associated with this person using Phase 01 retrieval
+        # Step 9: Retrieve shared memories associated with this person.
         search_res = self._retrieval.search(
             user=user,
             patient_id=patient_id,
@@ -556,7 +532,7 @@ class PeopleMemoryService:
         relevant_memories: list[MemoryRead] = [hit.memory for hit in search_res.results]
         source_memory_ids = [m.id for m in relevant_memories]
 
-        introduction = self._build_verified_introduction(
+        introduction = self._build_introduction(
             person=person,
             relevant_memories=relevant_memories,
         )
@@ -588,11 +564,13 @@ class PeopleMemoryService:
         *,
         patient_id: UUID,
         query_vector: list[float],
+        include_pending: bool = False,
     ) -> dict[UUID, float]:
         q_matches, degraded = self._face_store.search_faces(
             patient_id=patient_id,
             query_vector=query_vector,
             limit=30,
+            include_pending=include_pending,
         )
         scores_by_member: dict[UUID, list[float]] = defaultdict(list)
 
@@ -601,6 +579,11 @@ class PeopleMemoryService:
                 scores_by_member[match.family_member_id].append(match.score)
         else:
             # Deterministic DB cosine fallback strictly filtered by patient, consent, and verified
+            member_status = (
+                FamilyMember.enrollment_consent_status != ConsentStatus.REVOKED.value
+                if include_pending
+                else FamilyMember.enrollment_consent_status == ConsentStatus.GRANTED.value
+            )
             rows = list(
                 self._db.scalars(
                     select(FaceEmbeddingRecord)
@@ -611,8 +594,7 @@ class PeopleMemoryService:
                     .where(
                         FaceEmbeddingRecord.patient_id == patient_id,
                         FaceEmbeddingRecord.is_active.is_(True),
-                        FamilyMember.enrollment_consent_status == ConsentStatus.GRANTED.value,
-                        FamilyMember.verification_status == VerificationStatus.VERIFIED.value,
+                        member_status,
                     )
                 ).all()
             )
@@ -636,6 +618,43 @@ class PeopleMemoryService:
             for member_id, score_list in scores_by_member.items()
             if score_list
         }
+
+    def _require_face_recognition_enabled(self, patient_id: UUID) -> None:
+        if not self._settings.face_recognition_demo_mode:
+            self._authz.require_consent(patient_id, ConsentScope.FACE_RECOGNITION)
+            return
+
+        consent = self._db.scalar(
+            select(ConsentRecord).where(
+                ConsentRecord.patient_id == patient_id,
+                ConsentRecord.scope == ConsentScope.FACE_RECOGNITION.value,
+            )
+        )
+        if consent is not None and consent.status == ConsentStatus.REVOKED.value:
+            raise AppError(
+                message="Face recognition has been turned off for this patient.",
+                code="face_recognition_revoked",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+    def _require_person_enrollment_enabled(self, person: FamilyMember) -> None:
+        if self._settings.face_recognition_demo_mode:
+            if person.enrollment_consent_status != ConsentStatus.REVOKED.value:
+                return
+            raise AppError(
+                message="Face recognition was turned off for this family member.",
+                code="person_enrollment_revoked",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        if person.enrollment_consent_status != ConsentStatus.GRANTED.value:
+            raise AppError(
+                message=(
+                    "Biometric enrollment consent for this family member must be granted first."
+                ),
+                code="person_enrollment_consent_required",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
 
     def _purge_person_embeddings(self, person: FamilyMember) -> None:
         self._face_store.delete_family_member_embeddings(person.patient_id, person.id)
@@ -670,7 +689,7 @@ class PeopleMemoryService:
         return person
 
     @staticmethod
-    def _build_verified_introduction(
+    def _build_introduction(
         *,
         person: FamilyMember,
         relevant_memories: list[MemoryRead],
@@ -682,5 +701,5 @@ class PeopleMemoryService:
             categories = {m.category.slug for m in relevant_memories}
             if "family" in categories:
                 return f"{base} You both have some lovely family memories together."
-            return f"{base} You both share {len(relevant_memories)} verified memories together."
+            return f"{base} You both share {len(relevant_memories)} family memories together."
         return base

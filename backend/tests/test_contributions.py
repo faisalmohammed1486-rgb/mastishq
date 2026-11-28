@@ -339,8 +339,8 @@ class TestContributionWorkflow:
         c.post(f"/api/v1/invitations/{inv_id}/accept", headers=setup["secondary"])
         return setup["secondary"]
 
-    def test_draft_to_submitted_to_approved(self, setup):
-        """Full happy-path: Draft → Submitted → Approved."""
+    def test_draft_can_be_published_without_review(self, setup):
+        """A contributor can publish a draft directly to the patient."""
         c = setup["client"]
         secondary = self._accept_and_get_secondary(setup)
         pid = setup["patient_id"]
@@ -363,33 +363,16 @@ class TestContributionWorkflow:
         assert contrib["workflow_stage"] == ContributionStage.DRAFT.value
         contrib_id = contrib["id"]
 
-        # Submit
+        # Publish directly.
         submit_r = c.post(
             f"/api/v1/patients/{pid}/contributions/{contrib_id}/submit",
             headers=secondary,
         )
         assert submit_r.status_code == 200, submit_r.text
-        assert submit_r.json()["workflow_stage"] == ContributionStage.SUBMITTED.value
+        assert submit_r.json()["workflow_stage"] == ContributionStage.APPROVED.value
 
-        # Primary caregiver begins review
-        begin_r = c.post(
-            f"/api/v1/patients/{pid}/contributions/{contrib_id}/begin-review",
-            headers=setup["primary"],
-        )
-        assert begin_r.status_code == 200, begin_r.text
-        assert begin_r.json()["workflow_stage"] == ContributionStage.PENDING_REVIEW.value
-
-        # Primary caregiver approves
-        approve_r = c.post(
-            f"/api/v1/patients/{pid}/contributions/{contrib_id}/review",
-            headers=setup["primary"],
-            json={"decision": "approved", "review_notes": "Looks great!"},
-        )
-        assert approve_r.status_code == 200, approve_r.text
-        assert approve_r.json()["workflow_stage"] == ContributionStage.APPROVED.value
-
-    def test_rejected_contribution_not_in_search(self, setup):
-        """A rejected contribution must not appear in memory retrieval/search."""
+    def test_draft_contribution_not_in_search(self, setup):
+        """A private draft must not appear in patient memory retrieval."""
         c = setup["client"]
         secondary = self._accept_and_get_secondary(setup)
         pid = setup["patient_id"]
@@ -405,21 +388,7 @@ class TestContributionWorkflow:
             },
         )
         assert create_r.status_code == 201, create_r.text
-        contrib_id = create_r.json()["id"]
-
-        # Submit → begin review → reject
-        c.post(f"/api/v1/patients/{pid}/contributions/{contrib_id}/submit", headers=secondary)
-        c.post(
-            f"/api/v1/patients/{pid}/contributions/{contrib_id}/begin-review",
-            headers=setup["primary"],
-        )
-        c.post(
-            f"/api/v1/patients/{pid}/contributions/{contrib_id}/review",
-            headers=setup["primary"],
-            json={"decision": "rejected", "rejection_reason": "Duplicate entry"},
-        )
-
-        # Search for the unique phrase — it should NOT appear
+        # Search for the unique phrase — it should not appear until shared.
         search_r = c.get(
             f"/api/v1/patients/{pid}/memories/search",
             headers=setup["primary"],
@@ -432,8 +401,8 @@ class TestContributionWorkflow:
             for m in results
         )
 
-    def test_approved_contribution_visible_in_memories(self, setup):
-        """An approved contribution appears in the patient's memory list."""
+    def test_published_contribution_visible_in_memories(self, setup):
+        """A published contribution appears in the patient's memory list immediately."""
         c = setup["client"]
         secondary = self._accept_and_get_secondary(setup)
         pid = setup["patient_id"]
@@ -452,18 +421,14 @@ class TestContributionWorkflow:
         assert create_r.status_code == 201, create_r.text
         contrib_id = create_r.json()["id"]
 
-        c.post(f"/api/v1/patients/{pid}/contributions/{contrib_id}/submit", headers=secondary)
-        c.post(
-            f"/api/v1/patients/{pid}/contributions/{contrib_id}/begin-review",
-            headers=setup["primary"],
+        submit_r = c.post(
+            f"/api/v1/patients/{pid}/contributions/{contrib_id}/submit",
+            headers=secondary,
         )
-        c.post(
-            f"/api/v1/patients/{pid}/contributions/{contrib_id}/review",
-            headers=setup["primary"],
-            json={"decision": "approved"},
-        )
+        assert submit_r.status_code == 200, submit_r.text
+        assert submit_r.json()["workflow_stage"] == ContributionStage.APPROVED.value
 
-        # Fetch memory list — approved contribution should be there
+        # Fetch memory list — shared contribution should be there.
         list_r = c.get(f"/api/v1/patients/{pid}/memories", headers=setup["primary"])
         assert list_r.status_code == 200, list_r.text
         payload = list_r.json()
@@ -471,8 +436,8 @@ class TestContributionWorkflow:
         titles = [m["title"] for m in items]
         assert unique_title in titles
 
-    def test_unauthorized_approval_blocked(self, setup):
-        """A patient-role user cannot approve a contribution (403)."""
+    def test_review_endpoints_are_removed(self, setup):
+        """Memory approval actions no longer have review endpoints."""
         c = setup["client"]
         secondary = self._accept_and_get_secondary(setup)
         pid = setup["patient_id"]
@@ -489,46 +454,17 @@ class TestContributionWorkflow:
         )
         assert create_r.status_code == 201, create_r.text
         contrib_id = create_r.json()["id"]
-        c.post(f"/api/v1/patients/{pid}/contributions/{contrib_id}/submit", headers=secondary)
-        c.post(
-            f"/api/v1/patients/{pid}/contributions/{contrib_id}/begin-review",
-            headers=setup["primary"],
-        )
-
-        # Patient-role user attempts to approve
-        attempt_r = c.post(
+        review_r = c.post(
             f"/api/v1/patients/{pid}/contributions/{contrib_id}/review",
             headers=setup["patient_user"],
             json={"decision": "approved"},
         )
-        assert attempt_r.status_code == 403, attempt_r.text
-
-    def test_contributor_cannot_review_own_contribution(self, setup):
-        """The contributor (secondary) cannot review their own submission."""
-        c = setup["client"]
-        secondary = self._accept_and_get_secondary(setup)
-        pid = setup["patient_id"]
-
-        create_r = c.post(
-            f"/api/v1/patients/{pid}/contributions",
-            headers=secondary,
-            json={
-                "title": "Tea Time Story",
-                "description": "Every afternoon we had tea and biscuits.",
-                "category_slug": "daily_life",
-                "related_people_names": [],
-            },
-        )
-        assert create_r.status_code == 201, create_r.text
-        contrib_id = create_r.json()["id"]
-        c.post(f"/api/v1/patients/{pid}/contributions/{contrib_id}/submit", headers=secondary)
-
-        attempt_r = c.post(
+        begin_r = c.post(
             f"/api/v1/patients/{pid}/contributions/{contrib_id}/begin-review",
-            headers=secondary,
+            headers=setup["primary"],
         )
-        # Should be 403 — contributors cannot self-review
-        assert attempt_r.status_code == 403, attempt_r.text
+        assert review_r.status_code == 404, review_r.text
+        assert begin_r.status_code == 404, begin_r.text
 
 
 # ---------------------------------------------------------------------------
@@ -637,8 +573,8 @@ class TestCaregiverDashboard:
         )
         assert r.status_code in (403, 404), r.text
 
-    def test_dashboard_lists_pending_contributions(self, setup):
-        """Dashboard shows submitted (pending review) contributions."""
+    def test_dashboard_lists_shared_contributions(self, setup):
+        """Dashboard lists a submission under memories shared with the patient."""
         c = setup["client"]
         pid = setup["patient_id"]
 
@@ -673,14 +609,14 @@ class TestCaregiverDashboard:
             headers=setup["secondary"],
         )
 
-        # Dashboard should include the submitted contribution
+        # Dashboard should include the contribution as shared, not pending review.
         dashboard_r = c.get(
             f"/api/v1/patients/{pid}/contributions/dashboard",
             headers=setup["primary"],
         )
         assert dashboard_r.status_code == 200, dashboard_r.text
         body = dashboard_r.json()
-        pending = body.get("pending_submissions", [])
-        assert any(s.get("id") == contrib_id for s in pending), (
-            "Submitted contribution not found in dashboard pending queue"
+        shared = body.get("approved_submissions", [])
+        assert any(s.get("id") == contrib_id for s in shared), (
+            "Shared contribution not found in dashboard"
         )

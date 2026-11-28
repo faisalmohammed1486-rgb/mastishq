@@ -43,7 +43,7 @@ const PLANNED_MODULES: PlannedModule[] = [
     id: "memory-conversation",
     title: "Memory Conversation",
     summary:
-      "Natural-language voice and text dialogue grounded strictly in verified family records via RAG.",
+      "Natural-language voice and text dialogue grounded strictly in family memories shared with the patient.",
     audience: "patient",
     targetPhase: "Phase 3",
   },
@@ -51,7 +51,7 @@ const PLANNED_MODULES: PlannedModule[] = [
     id: "caregiver-network",
     title: "Caregiver Permissions & Consent",
     summary:
-      "Multi-contributor family workspace with memory verification workflows, consent controls, and audit logs.",
+      "Multi-contributor family workspace with direct memory sharing, consent controls, and audit logs.",
     audience: "caregiver",
     targetPhase: "Phase 1 Active",
   },
@@ -143,7 +143,7 @@ export function LandingPage({
 
           <p className="text-base leading-relaxed text-slate-200 sm:text-lg">
             {mode === "patient"
-              ? "Patient Mode is designed for low cognitive load: high-contrast typography, large touch targets, and gentle, caregiver-verified memory cues."
+              ? "Patient Mode is designed for low cognitive load: high-contrast typography, large touch targets, and gentle, consented memory cues."
               : "Caregiver Mode is designed for authorized family contributors to review memories, manage patient-level consent, and maintain daily routines."}
           </p>
 

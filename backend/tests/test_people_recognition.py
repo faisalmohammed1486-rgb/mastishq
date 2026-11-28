@@ -85,7 +85,12 @@ def _build_face(
     )
 
 
-def _create_app_with_analyzer(tmp_path: Path, analyzer: StubInsightFaceAnalyzer):
+def _create_app_with_analyzer(
+    tmp_path: Path,
+    analyzer: StubInsightFaceAnalyzer,
+    *,
+    face_recognition_demo_mode: bool = False,
+):
     settings = Settings(
         app_name="Masthishq",
         app_env="test",
@@ -96,6 +101,7 @@ def _create_app_with_analyzer(tmp_path: Path, analyzer: StubInsightFaceAnalyzer)
         jwt_secret_key="test-secret-key-at-least-thirty-two-bytes-long",
         face_recognition_threshold=0.55,
         face_ambiguity_margin=0.06,
+        face_recognition_demo_mode=face_recognition_demo_mode,
     )
     app = create_app(
         settings=settings,
@@ -177,6 +183,16 @@ def test_enrollment_recognition_conditions_and_personalized_introduction(tmp_pat
         analyzer.next_faces = [_build_face(rahul_emb_1)]
         frame_ok = _make_jpeg_bytes()
 
+        rec_without_enrollment = client.post(
+            f"/api/v1/patients/{patient_id}/people/recognize",
+            headers=headers,
+            files={"frame": ("cam.jpg", frame_ok, "image/jpeg")},
+        )
+        assert rec_without_enrollment.status_code == 200
+        assert rec_without_enrollment.json()["status"] == "unknown"
+        assert rec_without_enrollment.json()["confidence"] is None
+        assert "No family face photos are enrolled" in rec_without_enrollment.json()["introduction"]
+
         blocked_enroll = client.post(
             f"/api/v1/patients/{patient_id}/people/{rahul_id}/enroll",
             headers=headers,
@@ -204,8 +220,14 @@ def test_enrollment_recognition_conditions_and_personalized_introduction(tmp_pat
         assert enroll.status_code == 201
         assert enroll.json()["embedding_count"] == 2
         assert enroll.json()["verification_status"] == "verified"
+        verify_profile = client.post(
+            f"/api/v1/patients/{patient_id}/people/{rahul_id}/verify",
+            headers=headers,
+            json={"verification_status": "verified"},
+        )
+        assert verify_profile.status_code == 404
 
-        # 1) Known person recognized (angled view) -> verified personalized intro + memories
+        # 1) The consented, enrolled profile is recognized without a verification endpoint.
         analyzer.next_faces = [_build_face(rahul_emb_2, angled=True)]
         rec_known = client.post(
             f"/api/v1/patients/{patient_id}/people/recognize",
@@ -275,6 +297,89 @@ def test_enrollment_recognition_conditions_and_personalized_introduction(tmp_pat
         assert rec_occluded.status_code == 200
         assert rec_occluded.json()["status"] == "poor_quality"
         assert "low_detection_confidence_or_occlusion" in rec_occluded.json()["quality"]["issues"]
+
+
+def test_local_demo_directly_enrolls_and_recognizes_without_consent(tmp_path: Path) -> None:
+    analyzer = StubInsightFaceAnalyzer()
+    app = _create_app_with_analyzer(tmp_path, analyzer, face_recognition_demo_mode=True)
+
+    with TestClient(app) as client:
+        registration = client.post(
+            "/api/v1/auth/register",
+            json={
+                "email": "caregiver.demo@example.com",
+                "password": "Password123!",
+                "full_name": "Demo Caregiver",
+                "role": "caregiver",
+            },
+        )
+        assert registration.status_code == 201
+        headers = {
+            "Authorization": f"Bearer {registration.json()['tokens']['access_token']}"
+        }
+        patient = client.post(
+            "/api/v1/patients",
+            headers=headers,
+            json={"display_name": "Demo Patient", "preferred_name": "Appa"},
+        )
+        assert patient.status_code == 201
+        patient_id = patient.json()["id"]
+
+        person = client.post(
+            f"/api/v1/patients/{patient_id}/family-members",
+            headers=headers,
+            json={"full_name": "Rahul", "relationship_to_patient": "Son"},
+        )
+        assert person.status_code == 201
+        person_id = person.json()["id"]
+
+        frame = _make_jpeg_bytes()
+        analyzer.next_faces = [_build_face(_unit_vector(512, 10))]
+        enrolled = client.post(
+            f"/api/v1/patients/{patient_id}/people/{person_id}/enroll",
+            headers=headers,
+            files=[("files", ("rahul.jpg", frame, "image/jpeg"))],
+        )
+        assert enrolled.status_code == 201, enrolled.text
+        assert enrolled.json()["embedding_count"] == 1
+        assert enrolled.json()["enrollment_consent_status"] == "pending"
+
+        consents = client.get(
+            f"/api/v1/patients/{patient_id}/consents",
+            headers=headers,
+        )
+        assert consents.status_code == 200
+        assert not any(consent["scope"] == "face_recognition" for consent in consents.json())
+
+        listed_people = client.get(
+            f"/api/v1/patients/{patient_id}/people",
+            headers=headers,
+        )
+        assert listed_people.status_code == 200
+        assert listed_people.json()[0]["enrollment_photos"][0]["original_filename"] == "rahul.jpg"
+
+        analyzer.next_faces = [_build_face(_unit_vector(512, 10))]
+        recognized = client.post(
+            f"/api/v1/patients/{patient_id}/people/recognize",
+            headers=headers,
+            files={"frame": ("camera.jpg", frame, "image/jpeg")},
+        )
+        assert recognized.status_code == 200
+        assert recognized.json()["status"] == "recognized"
+        assert recognized.json()["person"]["id"] == person_id
+
+        revoked = client.put(
+            f"/api/v1/patients/{patient_id}/people/{person_id}/consent",
+            headers=headers,
+            json={"status": "revoked"},
+        )
+        assert revoked.status_code == 200
+        blocked_reenrollment = client.post(
+            f"/api/v1/patients/{patient_id}/people/{person_id}/enroll",
+            headers=headers,
+            files=[("files", ("rahul.jpg", frame, "image/jpeg"))],
+        )
+        assert blocked_reenrollment.status_code == 403
 
 
 def test_similar_looking_people_uncertainty_and_threshold_calibration(tmp_path: Path) -> None:
@@ -424,3 +529,137 @@ def test_patient_isolation_consent_revocation_and_biometric_deletion(tmp_path: P
             files={"frame": ("probe.jpg", frame_ok, "image/jpeg")},
         )
         assert blocked_rec.status_code == 403
+
+
+def test_patient_owned_profile_can_enroll_tagged_memory_lane_photo_and_recognize(
+    tmp_path: Path,
+) -> None:
+    analyzer = StubInsightFaceAnalyzer()
+    app = _create_app_with_analyzer(tmp_path, analyzer)
+
+    with TestClient(app) as client:
+        patient_registration = client.post(
+            "/api/v1/auth/register",
+            json={
+                "email": "memory.patient@example.com",
+                "password": "Password123!",
+                "full_name": "Asha Patient",
+                "role": "patient",
+            },
+        )
+        assert patient_registration.status_code == 201, patient_registration.text
+        patient_headers = {
+            "Authorization": (
+                f"Bearer {patient_registration.json()['tokens']['access_token']}"
+            )
+        }
+        patient_id = client.get("/api/v1/patients", headers=patient_headers).json()[0]["id"]
+
+        sharing = client.get(
+            f"/api/v1/patients/{patient_id}/sharing", headers=patient_headers
+        )
+        assert sharing.status_code == 200, sharing.text
+        caregiver_headers = _register_caregiver_only(
+            client, "caregiver.photo@example.com"
+        )
+        access_request = client.post(
+            "/api/v1/patients/access-requests",
+            headers=caregiver_headers,
+            json={
+                "share_code": sharing.json()["share_code"],
+                "relationship_label": "Daughter",
+            },
+        )
+        assert access_request.status_code == 201, access_request.text
+        approval = client.post(
+            (
+                f"/api/v1/patients/{patient_id}/access-requests/"
+                f"{access_request.json()['id']}/review"
+            ),
+            headers=patient_headers,
+            json={"decision": "approved"},
+        )
+        assert approval.status_code == 200, approval.text
+
+        face_consent = client.put(
+            f"/api/v1/patients/{patient_id}/consents/face_recognition",
+            headers=patient_headers,
+            json={"status": "granted"},
+        )
+        assert face_consent.status_code == 200, face_consent.text
+
+        person_response = client.post(
+            f"/api/v1/patients/{patient_id}/family-members",
+            headers=caregiver_headers,
+            json={"full_name": "Rahul", "relationship_to_patient": "Son"},
+        )
+        assert person_response.status_code == 201, person_response.text
+        person_id = person_response.json()["id"]
+
+        pending_people = client.get(
+            f"/api/v1/patients/{patient_id}/people", headers=patient_headers
+        )
+        assert pending_people.status_code == 200, pending_people.text
+        assert [person["id"] for person in pending_people.json()] == [person_id]
+
+        person_consent = client.put(
+            f"/api/v1/patients/{patient_id}/people/{person_id}/consent",
+            headers=patient_headers,
+            json={"status": "granted"},
+        )
+        assert person_consent.status_code == 200, person_consent.text
+
+        frame = _make_jpeg_bytes()
+        memory_photo = client.post(
+            f"/api/v1/patients/{patient_id}/photographs",
+            headers=caregiver_headers,
+            files={"file": ("rahul.jpg", frame, "image/jpeg")},
+            data={"caption": "Rahul with Asha", "family_member_ids": person_id},
+        )
+        assert memory_photo.status_code == 201, memory_photo.text
+        assert memory_photo.json()["tagged_family_members"][0]["id"] == person_id
+
+        analyzer.next_faces = [_build_face(_unit_vector(512, 81))]
+        enrolled = client.post(
+            (
+                f"/api/v1/patients/{patient_id}/people/{person_id}/"
+                f"enroll-from-photograph/{memory_photo.json()['id']}"
+            ),
+            headers=caregiver_headers,
+        )
+        assert enrolled.status_code == 201, enrolled.text
+        assert enrolled.json()["embedding_count"] == 1
+
+        repeated_enrollment = client.post(
+            (
+                f"/api/v1/patients/{patient_id}/people/{person_id}/"
+                f"enroll-from-photograph/{memory_photo.json()['id']}"
+            ),
+            headers=caregiver_headers,
+        )
+        assert repeated_enrollment.status_code == 201, repeated_enrollment.text
+        assert repeated_enrollment.json()["embedding_count"] == 1
+
+        analyzer.next_faces = [_build_face(_unit_vector(512, 81))]
+        recognized = client.post(
+            f"/api/v1/patients/{patient_id}/people/recognize",
+            headers=patient_headers,
+            files={"frame": ("camera.jpg", frame, "image/jpeg")},
+        )
+        assert recognized.status_code == 200, recognized.text
+        assert recognized.json()["status"] == "recognized"
+        assert recognized.json()["person"]["full_name"] == "Rahul"
+
+
+def _register_caregiver_only(client: TestClient, email: str) -> dict[str, str]:
+    registration = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": email,
+            "password": "Password123!",
+            "full_name": "Caregiver",
+            "role": "caregiver",
+        },
+    )
+    assert registration.status_code == 201, registration.text
+    return {"Authorization": f"Bearer {registration.json()['tokens']['access_token']}"}
