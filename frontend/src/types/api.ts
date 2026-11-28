@@ -207,6 +207,7 @@ export interface MemoryRecord {
   verification_status: "pending" | "verified" | "rejected";
   verified_by_user_id: string | null;
   verified_at: string | null;
+  workflow_stage: "draft" | "submitted" | "pending_review" | "approved" | "rejected";
   consent_status: ConsentStatus;
   qdrant_point_id: string | null;
   sync_status: string;

@@ -380,6 +380,8 @@ class MemoryService:
             commit=False,
         )
         self._db.commit()
+        if memory_id is not None:
+            self._sync_single_memory(self._load_memory(patient_id, memory_id))
         return self._load_image(patient_id, image.id)
 
     def update_photograph(
@@ -421,6 +423,8 @@ class MemoryService:
             commit=False,
         )
         self._db.commit()
+        if image.memory_id is not None:
+            self._sync_single_memory(self._load_memory(patient_id, image.memory_id))
         return self._load_image(patient_id, image.id)
 
     def link_photograph_to_memory(
@@ -450,6 +454,8 @@ class MemoryService:
             commit=False,
         )
         self._db.commit()
+        if memory_id is not None:
+            self._sync_single_memory(self._load_memory(patient_id, memory_id))
         return self._load_image(patient_id, image.id)
 
     def get_image_content(

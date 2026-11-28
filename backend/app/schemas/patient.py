@@ -24,6 +24,14 @@ class PatientCreate(BaseModel):
     language_preference: str = Field(default="en", min_length=2, max_length=32)
     notes: str | None = Field(default=None, max_length=2000)
     relationship_label: str = Field(default="Primary Caregiver", max_length=100)
+    # Optional: link to an existing patient-role user account by email
+    patient_user_email: EmailStr | None = Field(default=None)
+
+
+class PatientLinkUser(BaseModel):
+    """Link a patient-role user account to this patient record."""
+
+    patient_user_email: EmailStr
 
 
 class PatientUpdate(BaseModel):

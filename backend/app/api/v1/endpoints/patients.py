@@ -28,6 +28,7 @@ from app.schemas.patient import (
     PatientAccessRequestRead,
     PatientAccessRequestReview,
     PatientCreate,
+    PatientLinkUser,
     PatientRead,
     PatientSharingInfo,
     PatientUpdate,
@@ -111,6 +112,27 @@ async def update_patient(
     """Update patient details (primary caregiver or administrator)."""
     return PatientRead.model_validate(
         patient_service.update_patient(current_user, patient_id, payload)
+    )
+
+
+@router.post(
+    "/{patient_id}/link-user",
+    response_model=PatientRead,
+    summary="Link a patient-role user account to this patient record",
+)
+async def link_patient_user(
+    patient_id: UUID,
+    payload: PatientLinkUser,
+    current_user: Annotated[User, Depends(get_current_user)],
+    patient_service: Annotated[PatientService, Depends(get_patient_service)],
+) -> PatientRead:
+    """Allow a primary caregiver to link a patient-role user account to this patient record.
+
+    This grants the patient user self-service access to their own data (voice messages,
+    memories, etc.) without exposing caregiver management capabilities.
+    """
+    return PatientRead.model_validate(
+        patient_service.link_patient_user(current_user, patient_id, payload.patient_user_email)
     )
 
 

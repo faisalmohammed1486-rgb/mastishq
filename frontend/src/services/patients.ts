@@ -19,6 +19,7 @@ export interface CreatePatientPayload {
   language_preference?: string;
   notes?: string;
   relationship_label?: string;
+  patient_user_email?: string;
 }
 
 export interface AssignCaregiverPayload {
@@ -144,5 +145,15 @@ export function createFamilyMember(
   return apiFetch<FamilyMember>(`/patients/${patientId}/family-members`, {
     method: "POST",
     body: JSON.stringify(payload),
+  });
+}
+
+export function linkPatientUser(
+  patientId: string,
+  patientUserEmail: string,
+): Promise<Patient> {
+  return apiFetch<Patient>(`/patients/${patientId}/link-user`, {
+    method: "POST",
+    body: JSON.stringify({ patient_user_email: patientUserEmail }),
   });
 }
