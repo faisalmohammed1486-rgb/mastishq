@@ -5,7 +5,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Response, UploadFile, status
 
-from app.api.deps import get_current_user, get_people_service
+from app.api.deps import get_current_user, get_db, get_people_service
 from app.models import User
 from app.schemas.people import (
     PersonEnrollmentConsentUpdate,
@@ -18,6 +18,7 @@ from app.schemas.people import (
 from app.services.authorization_service import AuthorizationService
 from app.services.face_calibration import evaluate_threshold_calibration
 from app.services.people_service import PeopleMemoryService
+from sqlalchemy.orm import Session
 
 router = APIRouter(prefix="/patients/{patient_id}/people", tags=["People Memory"])
 
@@ -201,10 +202,11 @@ async def calibrate_threshold(
     patient_id: UUID,
     payload: ThresholdEvaluationRequest,
     current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
     people_service: Annotated[PeopleMemoryService, Depends(get_people_service)],
 ) -> ThresholdEvaluationResponse:
     """Evaluate FAR, FRR, accuracy, and F1 across thresholds for genuine vs impostor pairs."""
-    AuthorizationService(people_service._db).resolve_patient_access(
+    AuthorizationService(db).resolve_patient_access(
         user=current_user, patient_id=patient_id, requirement="manage_caregivers"
     )
     return evaluate_threshold_calibration(

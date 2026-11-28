@@ -42,6 +42,7 @@ DEFAULT_PATIENT_CONSENT_SCOPES: tuple[ConsentScope, ...] = (
     ConsentScope.MEDIA_STORAGE,
     ConsentScope.CAREGIVER_SHARING,
     ConsentScope.AI_STORYTELLING,
+    ConsentScope.VOICE_PLAYBACK,
 )
 
 

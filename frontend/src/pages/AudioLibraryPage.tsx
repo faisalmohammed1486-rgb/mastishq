@@ -323,7 +323,7 @@ export default function AudioLibraryPage() {
 
           {playingMsg.description && (
             <p className="text-sm text-violet-100 italic leading-relaxed">
-              "{playingMsg.description}"
+              {playingMsg.description}
             </p>
           )}
         </div>
