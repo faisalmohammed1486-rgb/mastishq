@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.config import Settings
-from app.models import Memory
+from app.models import Memory, MemoryImage
 from app.models.enums import ConsentScope, ConsentStatus, SyncStatus, VerificationStatus
 from app.services.authorization_service import AuthorizationService
 from app.services.embedding_service import EmbeddingProvider
@@ -93,13 +93,26 @@ class QdrantMemoryStore:
         for member in memory.related_family_members:
             if member.full_name not in people:
                 people.append(member.full_name)
+        for img in memory.images or []:
+            for member in img.tagged_family_members or []:
+                if member.full_name not in people:
+                    people.append(member.full_name)
+
+        image_notes = [
+            " ".join(part for part in (img.caption, img.description) if part)
+            for img in (memory.images or [])
+        ]
+        image_notes = [note for note in image_notes if note]
 
         text_parts = [
             memory.title,
             memory.description,
             f"Category: {memory.category.name if memory.category else ''}",
             f"People: {', '.join(people)}" if people else "",
+            f"Group: {memory.event_group}" if memory.event_group else "",
             f"Date: {memory.event_date.isoformat()}" if memory.event_date else "",
+            f"When: {memory.approximate_date_label}" if memory.approximate_date_label else "",
+            f"Photos: {'; '.join(image_notes)}" if image_notes else "",
         ]
         document_text = "\n".join(part for part in text_parts if part)
         vector = self._embeddings.embed_text(document_text)
@@ -264,6 +277,7 @@ class QdrantMemoryStore:
                 select(Memory)
                 .options(
                     joinedload(Memory.category),
+                    joinedload(Memory.images).joinedload(MemoryImage.tagged_family_members),
                     joinedload(Memory.related_family_members),
                 )
                 .where(Memory.patient_id == patient_id)

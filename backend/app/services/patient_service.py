@@ -248,6 +248,7 @@ class PatientService:
         if already_linked is not None:
             already_linked.user_id = None
             self._db.add(already_linked)
+            self._db.flush()
 
         patient.user_id = target_user.id
         self._db.add(patient)

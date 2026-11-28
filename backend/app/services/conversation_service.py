@@ -803,7 +803,7 @@ class MemoryConversationService:
         content_tokens = {
             tok
             for tok in re.findall(r"[a-z0-9]+", query.lower())
-            if tok not in STOPWORDS and len(tok) >= 3
+            if tok not in STOPWORDS and len(tok) >= 2
         }
         relevant: list[MemorySearchHit] = []
         for hit in hits:
@@ -822,7 +822,14 @@ class MemoryConversationService:
                         f"{fm.full_name} {fm.relationship_to_patient}"
                         for fm in (mem.related_family_members or [])
                     ),
-                    " ".join(img.caption or "" for img in (mem.images or [])),
+                    " ".join(
+                        f"{img.caption or ''} {img.description or ''} "
+                        + " ".join(
+                            f"{tm.full_name} {tm.relationship_to_patient}"
+                            for tm in (img.tagged_family_members or [])
+                        )
+                        for img in (mem.images or [])
+                    ),
                 ]
             ).lower()
             mem_tokens = set(re.findall(r"[a-z0-9]+", mem_text))

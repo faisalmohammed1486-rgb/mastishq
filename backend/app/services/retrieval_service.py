@@ -185,13 +185,22 @@ class MemoryRetrievalService:
             + " ".join(
                 f"{m.full_name} {m.relationship_to_patient}" for m in memory.related_family_members
             )
+            + " "
+            + " ".join(
+                f"{m.full_name} {m.relationship_to_patient}"
+                for img in (memory.images or [])
+                for m in (img.tagged_family_members or [])
+            )
+        )
+        image_text = " ".join(
+            f"{img.caption or ''} {img.description or ''}" for img in (memory.images or [])
         )
         year_text = str(memory.event_year or "")
         if memory.event_date:
             year_text = f"{year_text} {memory.event_date.isoformat()}"
         haystack = (
-            f"{memory.title} {memory.description} {people_text} "
-            f"{memory.event_group or ''} {year_text}"
+            f"{memory.title} {memory.description} {people_text} {image_text} "
+            f"{memory.event_group or ''} {memory.approximate_date_label or ''} {year_text}"
         ).lower()
         haystack_tokens = set(re.findall(r"[a-z0-9]+", haystack))
 
